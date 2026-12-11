@@ -172,6 +172,8 @@ def _client():
     client._hems_client_credentials = None
     client._hems_payload_cache = {}
     client._hems_daily_analytics_cache = {}
+    client._hems_daily_analytics_retry_at = {}
+    client._hems_daily_analytics_delay = timedelta(0)
     client._hems_profile_updated_at = None
     client._hems_endpoint_errors = {}
     client.hems_partial_errors = ()
@@ -312,6 +314,8 @@ def test_energy_summary_failure_keeps_previous_total_and_recovers(
     assert client.hems_partial_errors
 
     getattr(hems, failure).clear()
+    if endpoint != "work_today":
+        at_time(MID_PERIOD + timedelta(days=1) + client_module.HEMS_DAILY_ANALYTICS_RETRY_DELAY)
     payloads = _poll(client)
     for period, base in (("month", 10.0), ("year", 100.0)):
         assert _aggregate(payloads[f"analytics_{kind}_{period}"]) == base + 4.0
@@ -354,8 +358,145 @@ def test_failed_daily_ratio_refresh_retains_cache_and_retries(at_time, failure):
 
     getattr(hems, failure).clear()
     payloads = _poll(client)
+    assert payloads["analytics_independence_month"] == previous["analytics_independence_month"]
+    assert hems.calls["async_get_analytics_independence_month"] == 2
+    assert client.hems_partial_errors
+
+    at_time(MID_PERIOD + timedelta(days=1) + client_module.HEMS_DAILY_ANALYTICS_RETRY_DELAY)
+    payloads = _poll(client)
+    assert hems.calls["async_get_analytics_independence_month"] == 3
     assert _aggregate(payloads["analytics_independence_month"]) == 40.0
     assert not client.hems_partial_errors
+
+
+def test_daily_analytics_wait_for_the_installation_delay_after_midnight(at_time):
+    at_time(MID_PERIOD)
+    client = _client()
+    client._hems_daily_analytics_delay = timedelta(minutes=20)
+    previous = _poll(client)
+    hems = client._hems_client
+    before = dict(hems.calls)
+    next_midnight = datetime(2026, 9, 16).astimezone()
+
+    at_time(next_midnight + timedelta(minutes=5))
+    hems.today_cost = 0.5
+    payloads = _poll(client)
+    for key in (*client_module.HEMS_SUMMARY_ANCHORS, *client_module.HEMS_DAILY_SUMMARIES):
+        assert hems.calls[f"async_get_{key}"] == before[f"async_get_{key}"]
+        assert payloads[key] == previous[key]
+
+    at_time(next_midnight + timedelta(minutes=20) - timedelta(seconds=1))
+    _poll(client)
+    for key in (*client_module.HEMS_SUMMARY_ANCHORS, *client_module.HEMS_DAILY_SUMMARIES):
+        assert hems.calls[f"async_get_{key}"] == before[f"async_get_{key}"]
+
+    at_time(next_midnight + timedelta(minutes=20))
+    payloads = _poll(client)
+    for key in (*client_module.HEMS_SUMMARY_ANCHORS, *client_module.HEMS_DAILY_SUMMARIES):
+        assert hems.calls[f"async_get_{key}"] == before[f"async_get_{key}"] + 1
+    assert _aggregate(payloads["analytics_finance_year"]) == 100.0 + 0.5
+
+
+def test_first_day_of_the_period_is_not_delayed(at_time):
+    at_time(datetime(2026, 9, 30, 14, 5).astimezone())
+    client = _client()
+    client._hems_daily_analytics_delay = timedelta(minutes=20)
+    previous = _poll(client)
+    hems = client._hems_client
+    before = dict(hems.calls)
+
+    at_time(datetime(2026, 10, 1, 0, 5).astimezone())
+    hems.today_cost = 0.5
+    payloads = _poll(client)
+
+    assert _aggregate(payloads["analytics_finance_month"]) == 0.5
+    assert payloads["analytics_finance_year"] == previous["analytics_finance_year"]
+    for getter in ("async_get_analytics_finance_month", "async_get_analytics_finance_year"):
+        assert hems.calls[getter] == before[getter]
+
+
+def test_failed_daily_requests_count_toward_the_sequential_retry_limit(at_time):
+    at_time(MID_PERIOD)
+    client = _client()
+    _poll(client)
+    hems = client._hems_client
+    at_time(MID_PERIOD + timedelta(days=1))
+    today_getters = (
+        "async_get_analytics_finance",
+        "async_get_analytics_consumption_work_today",
+        "async_get_analytics_production_work_today",
+    )
+    hems.failing.update(today_getters)
+    hems.failing.update(
+        f"async_get_analytics_{kind}_{period}"
+        for kind in ("finance", "consumption", "production")
+        for period in ("month", "year")
+    )
+    before = dict(hems.calls)
+
+    _poll(client)
+
+    for getter in today_getters:
+        assert hems.calls[getter] == before[getter] + 1
+
+
+def test_first_daily_analytics_request_is_not_delayed(at_time):
+    at_time(datetime(2026, 9, 15, 0, 5).astimezone())
+    client = _client()
+    client._hems_daily_analytics_delay = timedelta(minutes=20)
+
+    payloads = _poll(client)
+
+    assert _aggregate(payloads["analytics_finance_year"]) == 100.0 + TODAY_COST
+
+
+def test_failed_daily_analytics_request_waits_before_it_is_repeated(at_time):
+    at_time(MID_PERIOD)
+    client = _client()
+    hems = client._get_hems_client("user", "password")
+    hems.failing.add("async_get_analytics_finance_year")
+    _poll(client)
+    assert hems.calls["async_get_analytics_finance_year"] == 1
+
+    retry_at = MID_PERIOD + client_module.HEMS_DAILY_ANALYTICS_RETRY_DELAY
+    at_time(retry_at - timedelta(seconds=1))
+    _poll(client)
+    assert hems.calls["async_get_analytics_finance_year"] == 1
+
+    hems.failing.clear()
+    at_time(retry_at)
+    payloads = _poll(client)
+    assert hems.calls["async_get_analytics_finance_year"] == 2
+    assert _aggregate(payloads["analytics_finance_year"]) == 100.0 + TODAY_COST
+
+
+def test_credentials_change_lifts_a_pending_retry_delay(at_time):
+    at_time(MID_PERIOD)
+    client = _client()
+    hems = client._get_hems_client("user", "password")
+    hems.failing.add("async_get_analytics_finance_year")
+    _poll(client)
+
+    asyncio.run(client.async_get_hems_items(username="other", password="password"))
+
+    assert client._hems_client.calls["async_get_analytics_finance_year"] == 1
+    assert _aggregate(captured_payloads[-1]["analytics_finance_year"]) == 100.0 + TODAY_COST
+
+
+@pytest.mark.parametrize("fraction", [0.0, 1.0])
+def test_daily_analytics_delay_stays_within_the_spread(monkeypatch, fraction):
+    monkeypatch.setattr(
+        client_module.random,
+        "uniform",
+        lambda low, high: low + (high - low) * fraction,
+    )
+
+    async def _delay():
+        client = client_module.SOLARWATTClient(None, "", "", "")
+        await client._session.close()
+        return client._hems_daily_analytics_delay
+
+    assert asyncio.run(_delay()) == client_module.HEMS_DAILY_ANALYTICS_SPREAD * fraction
 
 
 def test_analytics_request_budget(at_time):
@@ -400,6 +541,7 @@ def test_daily_ratio_caches_remain_independent(at_time, monkeypatch):
     assert _aggregate(refreshed["analytics_independence_year"]) == 61.0
 
     hems.failing.clear()
+    at_time(MID_PERIOD + timedelta(days=1) + client_module.HEMS_DAILY_ANALYTICS_RETRY_DELAY)
     recovered = _poll(client)
     assert _aggregate(recovered["analytics_independence_month"]) == 82.0
     assert recovered["analytics_independence_year"] is refreshed["analytics_independence_year"]

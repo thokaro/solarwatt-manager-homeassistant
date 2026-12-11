@@ -74,7 +74,7 @@ Alle Zeitintervalle einschließlich Profil-Cache erlauben **10 bis 3600 Sekunden
 
 Beim Power-unavailable-Schwellwert `3` bleibt bei den ersten beiden aufeinanderfolgenden `unavailable`-Werten der letzte gültige Leistungswert stehen. Erst beim dritten wechselt der Sensor auf `unavailable`.
 
-Monats- und Jahres-Energiesummen kombinieren zwischengespeicherte abgeschlossene Tage mit dem heutigen Wert. Korrekturen abgeschlossener Tage erscheinen beim nächsten täglichen Abruf. Monats- und Jahresquoten für Autarkie und Eigenverbrauch werden einmal täglich aktualisiert; heutige Quoten folgen dem Stats-Intervall. Neuladen der Integration leert diese täglichen Caches und den Profil-Cache.
+Monats- und Jahres-Energiesummen kombinieren zwischengespeicherte abgeschlossene Tage mit dem heutigen Wert. Korrekturen abgeschlossener Tage erscheinen beim nächsten täglichen Abruf. Monats- und Jahresquoten für Autarkie und Eigenverbrauch werden einmal täglich aktualisiert; heutige Quoten folgen dem Stats-Intervall. Nach Mitternacht aktualisiert jede Installation diese Tageswerte beim ersten Stats-Abruf nach einer eigenen, zufälligen Wartezeit von bis zu 30 Minuten; bis dahin bleiben die bisherigen Summen und Quoten stehen. Ein fehlgeschlagener Tagesabruf wird beim ersten Stats-Abruf nach frühestens 15 Minuten wiederholt. Neuladen der Integration leert diese täglichen Caches und den Profil-Cache.
 
 ## Sensoren zuordnen
 
