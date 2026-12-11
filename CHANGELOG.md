@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### 🛠️ Changes
+
+- Spread the daily refresh of month and year totals and ratios: each installation now waits a random delay of up to 30 minutes after midnight instead of requesting them in the first poll of the day. A failed daily request now waits at least 15 minutes instead of repeating on every poll. Previous totals stay published until the refresh succeeds; no entity or configuration changes.
+
 ## 2026.11.2
 
 ### ☀️ Solarwatt Vision: official foxess_modbus support

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple
 
@@ -79,6 +80,8 @@ HEMS_SUMMARY_ANCHORS: dict[str, SummaryAnchor] = {
     for period in ("month", "year")
 }
 HEMS_DAILY_SUMMARIES = ("analytics_independence_month", "analytics_independence_year")
+HEMS_DAILY_ANALYTICS_SPREAD = timedelta(minutes=30)
+HEMS_DAILY_ANALYTICS_RETRY_DELAY = timedelta(minutes=15)
 HEMS_YEAR_ANALYTICS_GETTERS: dict[str, str] = {
     "analytics_consumption_year": "async_get_analytics_consumption_year",
     "analytics_production_year": "async_get_analytics_production_year",
@@ -112,6 +115,10 @@ class SOLARWATTClient:
         self._hems_client_credentials: tuple[str, str] | None = None
         self._hems_payload_cache: dict[str, Any] = {}
         self._hems_daily_analytics_cache: dict[str, tuple[date, Any]] = {}
+        self._hems_daily_analytics_retry_at: dict[str, datetime] = {}
+        self._hems_daily_analytics_delay = timedelta(
+            seconds=random.uniform(0, HEMS_DAILY_ANALYTICS_SPREAD.total_seconds())
+        )
         self._hems_profile_updated_at: float | None = None
         self._hems_endpoint_errors: dict[str, str] = {}
         self.hems_partial_errors: tuple[str, ...] = ()
@@ -201,6 +208,7 @@ class SOLARWATTClient:
         self._hems_client_credentials = credentials
         self._hems_payload_cache.clear()
         self._hems_daily_analytics_cache.clear()
+        self._hems_daily_analytics_retry_at.clear()
         self._hems_profile_updated_at = None
         self._hems_endpoint_errors.clear()
         self.hems_partial_errors = ()
@@ -818,6 +826,8 @@ class SOLARWATTClient:
         ]
         if 0 < len(retry_candidates) <= HEMS_SEQUENTIAL_RETRY_LIMIT:
             for index, key, getter in retry_candidates:
+                if key in self._hems_daily_analytics_retry_at:
+                    continue
                 try:
                     results[index] = (key, await getter(), None)
                 except KiwiGridHEMSError as err:
@@ -878,7 +888,6 @@ class SOLARWATTClient:
         cache_hits: set[str],
     ) -> tuple[tuple[str, HEMSEndpointGetter], ...]:
         """Cache completed-day totals and server-calculated ratios daily."""
-        poll_day = poll_now.date()
         getters: list[tuple[str, HEMSEndpointGetter]] = []
         for key, getter in endpoint_getters:
             request_getter: HEMSEndpointGetter | None = getter
@@ -895,20 +904,32 @@ class SOLARWATTClient:
             elif key not in HEMS_DAILY_SUMMARIES:
                 getters.append((key, getter))
                 continue
+            if request_getter is not None and not self._daily_analytics_due(key, poll_now):
+                continue
             getters.append((key, partial(
                 self._async_get_daily_analytics,
                 key,
                 request_getter,
-                poll_day,
+                poll_now,
                 cache_hits,
             )))
         return tuple(getters)
+
+    def _daily_analytics_due(self, key: str, poll_now: datetime) -> bool:
+        cached_day = self._hems_daily_analytics_cache.get(key, (None, None))[0]
+        if cached_day == poll_now.date():
+            return True
+        not_before = self._hems_daily_analytics_retry_at.get(key, poll_now)
+        if cached_day is not None:
+            midnight = poll_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            not_before = max(not_before, midnight + self._hems_daily_analytics_delay)
+        return poll_now >= not_before
 
     async def _async_get_daily_analytics(
         self,
         key: str,
         getter: HEMSEndpointGetter | None,
-        poll_day: date,
+        poll_now: datetime,
         cache_hits: set[str],
     ) -> Any:
         """Reuse a daily response or fetch and validate it before caching.
@@ -919,15 +940,23 @@ class SOLARWATTClient:
         if getter is None:
             cache_hits.add(key)
             return None
+        poll_day = poll_now.date()
         cached_day, payload = self._hems_daily_analytics_cache.get(key, (None, None))
         if cached_day == poll_day:
             cache_hits.add(key)
             return payload
-        payload = await getter()
-        if not is_analytics_payload(payload):
-            raise KiwiGridHEMSProtocolError(
-                f"{key} returned a malformed analytics payload"
+        try:
+            payload = await getter()
+            if not is_analytics_payload(payload):
+                raise KiwiGridHEMSProtocolError(
+                    f"{key} returned a malformed analytics payload"
+                )
+        except (KiwiGridHEMSConnectionError, KiwiGridHEMSProtocolError):
+            self._hems_daily_analytics_retry_at[key] = (
+                poll_now + HEMS_DAILY_ANALYTICS_RETRY_DELAY
             )
+            raise
+        self._hems_daily_analytics_retry_at.pop(key, None)
         self._hems_daily_analytics_cache[key] = (poll_day, payload)
         return payload
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 
 import pytest
 
@@ -148,6 +149,8 @@ def _client():
     client._hems_payload_cache = {}
     client._hems_config_lock = asyncio.Lock()
     client._hems_daily_analytics_cache = {}
+    client._hems_daily_analytics_retry_at = {}
+    client._hems_daily_analytics_delay = timedelta(0)
     client._hems_profile_updated_at = None
     client._hems_endpoint_errors = {}
     client.hems_partial_errors = ()

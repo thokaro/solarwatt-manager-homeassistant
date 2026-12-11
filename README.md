@@ -177,8 +177,13 @@ and storage each require one additional daily-range request per Stats poll. Deri
 Total sensors therefore continue to follow the Stats interval. A later correction to
 an already completed day becomes visible with the next daily refresh.
 Month and year independence ratios (autarky and self-consumption) are fetched directly
-from the portal on the first successful Stats poll of each calendar day and retain
-that snapshot for the rest of the day. Today's ratios still follow the Stats interval.
+from the portal once per calendar day and retain that snapshot for the rest of the day.
+Today's ratios still follow the Stats interval.
+After midnight, each installation refreshes these daily values at the first Stats poll
+after its own random delay of up to 30 minutes, so the portal is not queried by all
+installations at once; until then the previous totals and ratios stay published. A
+failed daily request is not retried within the same poll but at the first Stats poll at
+least 15 minutes later.
 Reloading the integration or changing credentials clears these daily caches.
 
 Compared with the finance-only daily cache, regular analytics requests decrease from
@@ -215,7 +220,7 @@ sensor therefore does not automatically use the faster update interval.
 | KiwiGrid batteries, PV plants, EV chargers, plugs, smart heaters, meters, inverters, and other physical HEMS devices | HEMS device interval |
 | `KiwiGrid Stats`, including today, month, year, and derived Total values | KiwiGrid Stats interval |
 | `KiwiGrid Stats` consumption, production, storage, and finance month/year totals | Completed days once per day when statistics are polled; today's value on every Stats poll |
-| `KiwiGrid Stats` independence month/year ratios | First successful Stats poll of each calendar day |
+| `KiwiGrid Stats` independence month/year ratios | Once per calendar day when statistics are polled |
 
 For example, set the local update interval to `15`, Flow to `30`, HEMS devices to
 `30`, Stats to `300`, and the profile cache to `3600` seconds. Local power remains
