@@ -1,6 +1,6 @@
 {
   "exceptions": {
-    "invalid_backup_reserve": {"message": "De noodreserve moet tussen {min} en 100 procent liggen."},
+    "invalid_backup_reserve": {"message": "De noodreserve moet 0 zijn of tussen {min} en 100 procent liggen."},
     "backup_reserve_failed": {"message": "De noodreserve kon niet worden bijgewerkt."}
   },
   "title": "SOLARWATT Manager",

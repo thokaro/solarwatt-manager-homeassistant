@@ -1,6 +1,6 @@
 {
   "exceptions": {
-    "invalid_backup_reserve": {"message": "Backup reserve must be between {min} and 100 percent."},
+    "invalid_backup_reserve": {"message": "Backup reserve must be 0 or between {min} and 100 percent."},
     "backup_reserve_failed": {"message": "Unable to update the battery backup reserve."}
   },
   "title": "SOLARWATT Manager",

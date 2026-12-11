@@ -434,14 +434,14 @@ def test_backup_reserve_entity_accepts_bounds(platforms, value):
     )
 
 
-@pytest.mark.parametrize("value", [0, 5, 9.99])
+@pytest.mark.parametrize("value", [0.01, 5, 9.99])
 def test_backup_reserve_rejects_values_below_battery_minimum(platforms, value):
     rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
     entity = rig.batches[0][0]
     rig.coordinator.item_to_thing_uid = {"battery_state_of_charge_minimum": "thing"}
     rig.coordinator.data = {"battery_state_of_charge_minimum": SimpleNamespace(parsed=SimpleNamespace(value=10))}
     rig.coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
-    assert entity.native_min_value == 10
+    assert entity.native_min_value == 0
     with pytest.raises(RuntimeError) as err:
         asyncio.run(entity.async_set_native_value(value))
     assert err.value.translation_key == "invalid_backup_reserve"
@@ -449,6 +449,23 @@ def test_backup_reserve_rejects_values_below_battery_minimum(platforms, value):
     rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_not_awaited()
     asyncio.run(entity.async_set_native_value(10))
     rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_awaited_once()
+
+
+
+@pytest.mark.parametrize("minimum", [10, 20, 100])
+def test_backup_reserve_accepts_zero_despite_battery_minimum(platforms, minimum):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    entity = rig.batches[0][0]
+    rig.coordinator.item_to_thing_uid = {"battery_state_of_charge_minimum": "thing"}
+    rig.coordinator.data = {
+        "battery_state_of_charge_minimum": SimpleNamespace(parsed=SimpleNamespace(value=minimum)),
+    }
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
+    assert entity.native_min_value == 0
+    asyncio.run(entity.async_set_native_value(0))
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_awaited_once_with(
+        "12345678-1234-1234-1234-123456789abc", 0,
+    )
 
 
 def test_backup_reserve_displays_pending_target_separately_from_readback(platforms):

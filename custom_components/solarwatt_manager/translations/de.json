@@ -1,6 +1,6 @@
 {
   "exceptions": {
-    "invalid_backup_reserve": {"message": "Die Notstromreserve muss zwischen {min} und 100 Prozent liegen."},
+    "invalid_backup_reserve": {"message": "Die Notstromreserve muss 0 oder zwischen {min} und 100 Prozent liegen."},
     "backup_reserve_failed": {"message": "Die Notstromreserve konnte nicht aktualisiert werden."}
   },
   "title": "SOLARWATT Manager",

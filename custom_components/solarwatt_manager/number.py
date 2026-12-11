@@ -177,9 +177,8 @@ class SOLARWATTBackupStateOfChargeNumber(CoordinatorEntity, NumberEntity):
 
     @property
     def native_min_value(self) -> float:
-        """Use the battery's advertised minimum, which the API enforces for the reserve."""
-        minimum = self._item_value("_state_of_charge_minimum")
-        return min(max(minimum, 0.0), 100.0) if minimum is not None else 0.0
+        """Allow zero in the UI and service calls regardless of the battery minimum."""
+        return 0.0
 
     @property
     def native_value(self) -> float | None:
@@ -199,8 +198,9 @@ class SOLARWATTBackupStateOfChargeNumber(CoordinatorEntity, NumberEntity):
         return super().available and self._current_value() is not None
 
     async def async_set_native_value(self, value: float) -> None:
-        minimum = self.native_min_value
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not minimum <= value <= 100:
+        reported_minimum = self._item_value("_state_of_charge_minimum")
+        minimum = min(max(reported_minimum, 0.0), 100.0) if reported_minimum is not None else 0.0
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not (value == 0 or minimum <= value <= 100):
             raise HomeAssistantError(
                 translation_domain="solarwatt_manager", translation_key="invalid_backup_reserve",
                 translation_placeholders={"min": f"{minimum:g}"},

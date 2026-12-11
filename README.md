@@ -256,13 +256,14 @@ HEMS metadata such as type, device state, optimization mode, switch state, and o
 
 ### Battery backup / emergency power
 
-**Current limitation: Setting the backup reserve to 0% is only possible in the
-SOLARWATT app, not through this integration.**
+**A backup reserve target of 0% is always allowed by the integration, even when
+the battery reports a higher minimum. Whether the portal accepts and applies 0%
+depends on the API. If it rejects the request, use the SOLARWATT app.**
 
 The **Backup reserve** number entity lets you set the reserve up to 100% on
 cloud batteries that expose a reserve value. The lower bound is the battery's
-reported `state_of_charge_minimum` (the API rejects lower values), or 0% if the
-battery does not report one. For example, setting 25% sends
+reported `state_of_charge_minimum` for nonzero targets, or 0% if the
+battery does not report one. Zero is permitted independently of this minimum. For example, setting 25% sends
 `{"backup_state_of_charge": 0.25}` to `PATCH /v13/battery/{id}`. The call waits
 for the API response and reports write errors. The target is displayed immediately
 as an assumed state, with `pending: true` and the last readback in `confirmed_value`.

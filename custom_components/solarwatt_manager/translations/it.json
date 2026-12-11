@@ -1,6 +1,6 @@
 {
   "exceptions": {
-    "invalid_backup_reserve": {"message": "La riserva di backup deve essere compresa tra {min} e 100 percento."},
+    "invalid_backup_reserve": {"message": "La riserva di backup deve essere 0 oppure compresa tra {min} e 100 percento."},
     "backup_reserve_failed": {"message": "Impossibile aggiornare la riserva di backup."}
   },
   "title": "SOLARWATT Manager",
