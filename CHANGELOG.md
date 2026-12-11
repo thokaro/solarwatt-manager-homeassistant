@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2026.12.0
 
 ### 🛠️ Changes
 
 - Spread the daily refresh of month and year totals and ratios: each installation now waits a random delay of up to 30 minutes after midnight instead of requesting them in the first poll of the day. A failed daily request now waits at least 15 minutes instead of repeating on every poll. Previous totals stay published until the refresh succeeds; no entity or configuration changes.
+- **Known limitation:** Setting the battery backup reserve to **0% is currently only possible in the SOLARWATT app**, not through this integration.
+- Use KiwiGrid HEMS API v13.
+- Add a battery backup reserve number control using `PATCH /v13/battery/{id}`; thanks to @Hellmy for PR #24. The lower bound follows the battery's reported `state_of_charge_minimum` (the API rejects lower values) and falls back to 0% when it is not reported; rejected writes log the API error. Writes await the API response and report errors. Display the target immediately as an assumed state until API readback confirms it; restore the readback on write failure or confirmation timeout and cancel pending timers on unload.
+- After a reserve write, read only battery data every 5 seconds for up to 60 seconds; share readback across batteries and stop on confirmation, error, timeout or unload. Normal polling intervals remain unchanged.
+- Existing entity unique IDs remain unchanged; no config-entry migration is required.
 
 ## 2026.11.2
 

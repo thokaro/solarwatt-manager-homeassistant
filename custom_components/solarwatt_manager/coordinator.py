@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
+from math import isclose, isfinite
 import time
 from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback as ha_callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .client import SOLARWATTClient, SolarwattAuthError, SolarwattError
@@ -29,6 +34,7 @@ from .const import (
 from .entity_helpers import (
     detach_entityless_thing_devices,
     ensure_parent_devices_registered,
+    get_hems_device_id,
     update_manager_device_info,
 )
 from .hems_api import item_names_to_thing_uids
@@ -42,12 +48,24 @@ if TYPE_CHECKING:
     from .stats_total import StatsTotalStore
 
 
+@dataclass
+class PendingBackupReserve:
+    value: float
+    cancel_timeout: Callable[[], None] | None = None
+
+
 class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
+    data: dict[str, SOLARWATTItem]
+
     def __init__(self, hass: HomeAssistant, entry, client: SOLARWATTClient):
         self.entry = entry
         self.client = client
         self.stats_total_store: StatsTotalStore | None = None
         self.things: dict[str, dict[str, Any]] = {}
+        self._update_lock = asyncio.Lock()
+        self._cancel_backup_poll: Callable[[], None] | None = None
+        self._backup_readback_task: asyncio.Task[None] | None = None
+        self.pending_backup_reserves: dict[str, PendingBackupReserve] = {}
         self.gateway_info: dict[str, Any] = {}
         self._gateway_info_last_attempt: float | None = None
         self.item_to_thing_uid: dict[str, str] = {}
@@ -61,6 +79,7 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         self._hems_energy_flow_cache: list[dict[str, Any]] = []
         self._hems_items_error: SolarwattError | None = None
         self._hems_energy_flow_error: SolarwattError | None = None
+        self._hems_battery_last_attempt: float | None = None
         self._hems_last_attempt: float | None = None
         self._hems_stats_last_attempt: float | None = None
         self._hems_energy_flow_last_attempt: float | None = None
@@ -141,6 +160,10 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         detach_entityless_thing_devices(self.hass, self.entry, self.things)
 
     async def _async_update_data(self) -> dict[str, SOLARWATTItem]:
+        async with self._update_lock:
+            return await self._async_update_items()
+
+    async def _async_update_items(self) -> dict[str, SOLARWATTItem]:
         # Best practice for Home Assistant: do a single poll per update interval and
         # let all entities read from the same snapshot.
         items: list[dict[str, Any]] = []
@@ -170,23 +193,25 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
 
         self._handle_source_errors(items, source_successes, source_errors)
 
-        def _to_item(name: str, it: dict[str, Any]) -> SOLARWATTItem:
-            pattern = (it.get("stateDescription") or {}).get("pattern")
-            return SOLARWATTItem(
-                name=name,
-                raw=it,
-                parsed=parse_state(it.get("state"), pattern, it.get("type")),
-                oh_type=it.get("type"),
-                editable=bool(it.get("editable")),
-                label=it.get("label"),
-                category=it.get("category"),
-            )
-
         out_all: dict[str, SOLARWATTItem] = {}
         for idx, it in enumerate(items):
             n = it.get("name", f"unknown_{idx}")
-            out_all[n] = _to_item(n, it)
+            out_all[n] = self._to_item(n, it)
+        self._confirm_backup_reserves(out_all)
         return out_all
+
+    @staticmethod
+    def _to_item(name: str, it: dict[str, Any]) -> SOLARWATTItem:
+        pattern = (it.get("stateDescription") or {}).get("pattern")
+        return SOLARWATTItem(
+            name=name,
+            raw=it,
+            parsed=parse_state(it.get("state"), pattern, it.get("type")),
+            oh_type=it.get("type"),
+            editable=bool(it.get("editable")),
+            label=it.get("label"),
+            category=it.get("category"),
+        )
 
     async def _async_update_local_items(
         self,
@@ -331,6 +356,8 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
                 self._hems_items_error,
             )
 
+        if refresh_devices:
+            self._hems_battery_last_attempt = now
         if refresh_devices:
             self._hems_last_attempt = now
         if refresh_statistics:
@@ -482,6 +509,152 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         await self.async_refresh_things()
         self.async_update_listeners()
         await self.async_request_refresh()
+
+    async def async_update_hems_battery_backup_state_of_charge(
+        self, device_id: str, value: float,
+    ) -> None:
+        """Write the reserve and refresh confirmed battery data."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not 0 <= value <= 100:
+            raise SolarwattError("Backup state of charge must be between 0 and 100 percent")
+        enabled, username, password = self._hems_credentials()
+        if not enabled or not (username and password):
+            raise SolarwattError("KiwiGrid HEMS is not configured")
+        previous = self.pending_backup_reserves.get(device_id)
+        if previous and previous.cancel_timeout:
+            previous.cancel_timeout()
+        pending = PendingBackupReserve(float(value))
+        self.pending_backup_reserves[device_id] = pending
+        self.async_update_listeners()
+        accepted = False
+        try:
+            await self.client.async_set_hems_battery_backup_state_of_charge(
+                device_id, value / 100, username=username, password=password,
+            )
+            accepted = True
+        finally:
+            if not accepted and self.pending_backup_reserves.get(device_id) is pending:
+                self.pending_backup_reserves.pop(device_id)
+                self._stop_backup_poll_if_idle()
+                self.async_update_listeners()
+        # A newer edit or unloading may have superseded this request.
+        if self.pending_backup_reserves.get(device_id) is not pending:
+            return
+
+        @ha_callback
+        def expire_pending(_now: Any) -> None:
+            if self.pending_backup_reserves.get(device_id) is pending:
+                self.pending_backup_reserves.pop(device_id)
+                self.logger.warning("Battery backup reserve was not confirmed before the readback timeout")
+                self._stop_backup_poll_if_idle()
+                self.async_update_listeners()
+
+        pending.cancel_timeout = async_call_later(
+            self.hass, 60, expire_pending,
+        )
+        self._schedule_backup_readback()
+
+    def _confirm_backup_reserves(self, items: Mapping[str, SOLARWATTItem]) -> None:
+        """End optimistic display when the polled reserve matches the accepted target."""
+        if not self.pending_backup_reserves:
+            return
+        for name, thing_uid in self.item_to_thing_uid.items():
+            if not name.endswith("_backup_state_of_charge"):
+                continue
+            device_id = get_hems_device_id(self.things.get(thing_uid, {}), thing_uid)
+            pending = self.pending_backup_reserves.get(device_id)
+            item = items.get(name)
+            if pending is None or pending.cancel_timeout is None or item is None:
+                continue
+            value = item.parsed.value
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and isclose(value, pending.value, abs_tol=1e-6):
+                pending.cancel_timeout()
+                self.pending_backup_reserves.pop(device_id)
+        self._stop_backup_poll_if_idle()
+
+    @ha_callback
+    def clear_pending_backup_reserves(self) -> None:
+        """Discard optimistic values and cancel their timers on unload."""
+        for pending in self.pending_backup_reserves.values():
+            if pending.cancel_timeout:
+                pending.cancel_timeout()
+        self.pending_backup_reserves.clear()
+        self._stop_backup_poll_if_idle()
+
+    def _stop_backup_poll_if_idle(self) -> None:
+        if any(pending.cancel_timeout for pending in self.pending_backup_reserves.values()):
+            return
+        if self._cancel_backup_poll:
+            self._cancel_backup_poll()
+            self._cancel_backup_poll = None
+        task = self._backup_readback_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def async_stop_backup_readback(self) -> None:
+        """Cancel and await readback before the API client is closed."""
+        task = self._backup_readback_task
+        self.clear_pending_backup_reserves()
+        if task is not None:
+            with suppress(asyncio.CancelledError):
+                await task
+
+    def _schedule_backup_readback(self) -> None:
+        if self._cancel_backup_poll or (self._backup_readback_task is not None and not self._backup_readback_task.done()):
+            return
+        if not any(pending.cancel_timeout for pending in self.pending_backup_reserves.values()):
+            return
+
+        @ha_callback
+        def start_readback(_now: Any) -> None:
+            self._cancel_backup_poll = None
+            self._backup_readback_task = self.hass.async_create_task(
+                self._async_readback_backup_reserves(),
+            )
+
+        self._cancel_backup_poll = async_call_later(self.hass, 5, start_readback)
+
+    async def _async_readback_backup_reserves(self) -> None:
+        try:
+            async with self._update_lock:
+                if not any(pending.cancel_timeout for pending in self.pending_backup_reserves.values()):
+                    return
+                now = time.monotonic()
+                # Reuse a normal device poll if it just fetched the same endpoint.
+                if self._hems_battery_last_attempt is not None and now - self._hems_battery_last_attempt < 5:
+                    return
+                enabled, username, password = self._hems_credentials()
+                if not enabled:
+                    self.clear_pending_backup_reserves()
+                    return
+                self._hems_battery_last_attempt = now
+                items = await self.client.async_get_hems_battery_items(
+                    username=username, password=password,
+                )
+                # Preserve other sensors and update the shared cache for subsequent polls.
+                updated = dict(self.data or {})
+                by_name = {item["name"]: item for item in items}
+                self._hems_items_cache = [
+                    by_name.pop(item["name"], item) for item in self._hems_items_cache
+                ]
+                self._hems_items_cache.extend(by_name.values())
+                for item in items:
+                    name = item["name"]
+                    updated[name] = self._to_item(name, item)
+                self._confirm_backup_reserves(updated)
+                self.data = updated
+                self.async_update_listeners()
+        except SolarwattAuthError as err:
+            self.logger.warning("Battery reserve confirmation failed: %s", err)
+            self.clear_pending_backup_reserves()
+            self._start_reauth()
+            self.async_update_listeners()
+        except Exception:
+            self.logger.exception("Battery reserve confirmation failed")
+            self.clear_pending_backup_reserves()
+            self.async_update_listeners()
+        finally:
+            self._backup_readback_task = None
+            self._schedule_backup_readback()
 
     async def async_reset_hems_device_optimization_config(self, device_id: str) -> None:
         """Reset defaults for the active mode and refresh device metadata."""

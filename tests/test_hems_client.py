@@ -894,7 +894,7 @@ def test_hems_payloads_to_things_uses_smart_heater_name_and_metadata():
     assert thing["UID"] == SMART_HEATER_ID
     assert thing["label"] == "Heizstab (AC ELWA)"
     assert thing["thingTypeUID"] == "kiwigrid-hems:smart_heater"
-    assert thing["properties"]["kiwigridEndpoint"] == "/v12/smart-heater"
+    assert thing["properties"]["kiwigridEndpoint"] == "/v13/smart-heater"
     assert thing["properties"]["generatedLabel"] == "SMART_HEATER"
     assert (
         f"hems_smart_heater_{SMART_HEATER_ID.replace('-', '_')}_temperature"
@@ -1333,7 +1333,7 @@ def test_hems_payloads_to_things_uses_payload_name_and_device_metadata():
     assert thing["properties"] == {
         "thingTypeTitle": "KiwiGrid HEMS PV Plant",
         "thingTypeCategory": "KIWIGRID_HEMS",
-        "kiwigridEndpoint": "/v12/pv-plant",
+        "kiwigridEndpoint": "/v13/pv-plant",
         "kiwigridKind": "pv_plant",
         "generatedLabel": "Sunny Tripower 20000TL",
         "vendor": "SMA",
@@ -1395,9 +1395,9 @@ def test_hems_payloads_to_things_adds_analytics_production_channels_to_kiwigrid_
     assert thing["UID"] == "kiwigrid-hems"
     assert thing["label"] == "KiwiGrid Stats"
     assert thing["thingTypeUID"] == "kiwigrid-hems:analytics_production"
-    assert thing["properties"]["kiwigridEndpoint"] == "/v12/analytics/production"
-    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v12"
-    assert thing["properties"]["model"] == "KiwiGrid HEMS v12"
+    assert thing["properties"]["kiwigridEndpoint"] == "/v13/analytics/production"
+    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v13"
+    assert thing["properties"]["model"] == "KiwiGrid HEMS v13"
     assert "identifier" not in thing["properties"]
     assert "serialNumber" not in thing["properties"]
     assert "hems_analytics_production_today_production_powerproduced" in {
@@ -1431,9 +1431,9 @@ def test_hems_payloads_to_things_adds_analytics_storage_channels_to_kiwigrid_hem
     assert thing["UID"] == "kiwigrid-hems"
     assert thing["label"] == "KiwiGrid Stats"
     assert thing["thingTypeUID"] == "kiwigrid-hems:analytics_storage"
-    assert thing["properties"]["kiwigridEndpoint"] == "/v12/analytics/storage"
-    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v12"
-    assert thing["properties"]["model"] == "KiwiGrid HEMS v12"
+    assert thing["properties"]["kiwigridEndpoint"] == "/v13/analytics/storage"
+    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v13"
+    assert thing["properties"]["model"] == "KiwiGrid HEMS v13"
     assert "identifier" not in thing["properties"]
     linked_items = {channel["linkedItems"][0] for channel in thing["channels"]}
     assert "hems_analytics_storage_today_storage_powerbuffered" in linked_items
@@ -1467,9 +1467,9 @@ def test_hems_payloads_to_things_adds_analytics_independence_channels_to_kiwigri
     assert thing["UID"] == "kiwigrid-hems"
     assert thing["label"] == "KiwiGrid Stats"
     assert thing["thingTypeUID"] == "kiwigrid-hems:analytics_independence"
-    assert thing["properties"]["kiwigridEndpoint"] == "/v12/analytics/independence"
-    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v12"
-    assert thing["properties"]["model"] == "KiwiGrid HEMS v12"
+    assert thing["properties"]["kiwigridEndpoint"] == "/v13/analytics/independence"
+    assert thing["properties"]["generatedLabel"] == "KiwiGrid HEMS v13"
+    assert thing["properties"]["model"] == "KiwiGrid HEMS v13"
     assert "identifier" not in thing["properties"]
     assert "hems_analytics_independence_today_independence_autarky" in {
         channel["linkedItems"][0] for channel in thing["channels"]
@@ -1501,7 +1501,7 @@ def test_hems_payloads_to_things_adds_analytics_consumption_channels_to_kiwigrid
     assert thing["label"] == "KiwiGrid Stats"
     assert thing["thingTypeUID"] == "kiwigrid-hems:analytics_consumption"
     assert thing["statusInfo"]["status"] == "ONLINE"
-    assert thing["properties"]["kiwigridEndpoint"] == "/v12/analytics/consumption"
+    assert thing["properties"]["kiwigridEndpoint"] == "/v13/analytics/consumption"
     assert "hems_analytics_consumption_today_consumption_powerconsumed" in {
         channel["linkedItems"][0] for channel in thing["channels"]
     }
@@ -1731,7 +1731,7 @@ def test_selfsupply_live_endpoint_and_percentage_mapping():
             assert path == "/home/selfsupply"
             return payload
 
-    assert hems_client.KIWIGRID_API_BASE == "https://hems.kiwigrid.com/v12"
+    assert hems_client.KIWIGRID_API_BASE == "https://hems.kiwigrid.com/v13"
     client = FakeClient(session=None)
     assert asyncio.run(client.async_get_home_selfsupply()) is payload
     items = hems_payloads_to_items(home_selfsupply=payload)
@@ -1952,3 +1952,17 @@ def test_tariff_metadata_and_mode_specific_reset(mode):
                          if mode == "DYNAMIC_TARIFF" else {}),
                       **({"target_time": {"capacity": 30000}} if mode == "DEPARTURE_TIME" else {})}
     assert optimization == before
+
+
+def test_backup_reserve_patch_matches_v13_har_and_accepts_empty_204():
+    calls = []
+    class Response(_FakeContextResponse):
+        status = 204
+    class Session:
+        def request(self, method, url, **kwargs):
+            calls.append((method, url, kwargs["json"]))
+            return Response()
+    client = KiwiGridHEMSClient(Session(), access_token="test-token")
+    asyncio.run(client.async_set_battery_backup_state_of_charge("battery/id", 0.25))
+    assert calls == [("PATCH", "https://hems.kiwigrid.com/v13/battery/battery%2Fid",
+                      {"backup_state_of_charge": 0.25})]

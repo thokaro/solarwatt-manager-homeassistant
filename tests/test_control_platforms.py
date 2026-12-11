@@ -22,7 +22,14 @@ class FakeCoordinatorEntity:
 @pytest.fixture
 def platforms():
     package = "solarwatt_manager_control_platform_test"
+    class ControlError(RuntimeError):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args)
+            self.translation_key = kwargs.get("translation_key")
+            self.translation_placeholders = kwargs.get("translation_placeholders")
+
     stubs = {
+        f"{package}.client": make_module(f"{package}.client", SolarwattError=OSError),
         "homeassistant.components.number": make_module(
             "homeassistant.components.number", NumberEntity=type("NumberEntity", (), {}),
             NumberEntityDescription=SimpleNamespace,
@@ -37,7 +44,7 @@ def platforms():
         "homeassistant.helpers.entity": make_module("homeassistant.helpers.entity", EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic", CONFIG="config")),
         **make_homeassistant_stubs(),
         "homeassistant.exceptions": make_module(
-            "homeassistant.exceptions", HomeAssistantError=RuntimeError
+            "homeassistant.exceptions", HomeAssistantError=ControlError
         ),
         "homeassistant.helpers.entity_platform": make_module(
             "homeassistant.helpers.entity_platform", AddEntitiesCallback=object
@@ -88,6 +95,7 @@ def _setup(platform, things, options=None, entry_id="entry"):
         entry=entry, hass=SimpleNamespace(devices=None), things=things,
         client=SimpleNamespace(host="manager.local"),
         register_discovery_callback=register,
+        pending_backup_reserves={}, item_to_thing_uid={}, data={},
         async_set_hems_device_optimization_mode=AsyncMock(),
         async_set_hems_device_optimization_state=AsyncMock(),
         async_clear_hems_device_optimization_state=AsyncMock(),
@@ -378,3 +386,80 @@ def test_select_rejects_mode_no_longer_supported(platforms):
     with pytest.raises(RuntimeError):
         asyncio.run(entity.async_select_option("pv_excess"))
     rig.coordinator.async_set_hems_device_optimization_mode.assert_not_awaited()
+
+
+def test_backup_reserve_discovery_readback_and_failed_write(platforms):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    entity = rig.batches[0][0]
+    coordinator = rig.coordinator
+    coordinator.item_to_thing_uid = {"battery_backup_state_of_charge": "thing"}
+    coordinator.data = {"battery_backup_state_of_charge": SimpleNamespace(parsed=SimpleNamespace(value=15))}
+    coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
+    assert entity.native_value == 15
+    assert entity.available
+    asyncio.run(entity.async_set_native_value(25))
+    coordinator.async_update_hems_battery_backup_state_of_charge.assert_awaited_once_with(
+        "12345678-1234-1234-1234-123456789abc", 25,
+    )
+    assert entity.native_value == 15  # Only readback changes the displayed state.
+    coordinator.async_update_hems_battery_backup_state_of_charge.side_effect = OSError("API failure")
+    with pytest.raises(RuntimeError) as err:
+        asyncio.run(entity.async_set_native_value(30))
+    assert err.value.translation_key == "backup_reserve_failed"
+    assert entity.native_value == 15
+    coordinator.data = {}
+    assert not entity.available
+
+
+@pytest.mark.parametrize("value", [-1, -0.01, 101, True, float("nan"), float("inf")])
+def test_backup_reserve_invalid_input_does_not_write(platforms, value):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
+    with pytest.raises(RuntimeError) as err:
+        asyncio.run(rig.batches[0][0].async_set_native_value(value))
+    assert err.value.translation_key == "invalid_backup_reserve"
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_not_awaited()
+
+
+@pytest.mark.parametrize("value", [0, 5, 10, 100])
+def test_backup_reserve_entity_accepts_bounds(platforms, value):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    entity = rig.batches[0][0]
+    assert entity.entity_description.native_min_value == 0
+    assert entity.entity_description.native_max_value == 100
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
+    asyncio.run(entity.async_set_native_value(value))
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_awaited_once_with(
+        "12345678-1234-1234-1234-123456789abc", value,
+    )
+
+
+@pytest.mark.parametrize("value", [0, 5, 9.99])
+def test_backup_reserve_rejects_values_below_battery_minimum(platforms, value):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    entity = rig.batches[0][0]
+    rig.coordinator.item_to_thing_uid = {"battery_state_of_charge_minimum": "thing"}
+    rig.coordinator.data = {"battery_state_of_charge_minimum": SimpleNamespace(parsed=SimpleNamespace(value=10))}
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge = AsyncMock()
+    assert entity.native_min_value == 10
+    with pytest.raises(RuntimeError) as err:
+        asyncio.run(entity.async_set_native_value(value))
+    assert err.value.translation_key == "invalid_backup_reserve"
+    assert err.value.translation_placeholders == {"min": "10"}
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_not_awaited()
+    asyncio.run(entity.async_set_native_value(10))
+    rig.coordinator.async_update_hems_battery_backup_state_of_charge.assert_awaited_once()
+
+
+def test_backup_reserve_displays_pending_target_separately_from_readback(platforms):
+    rig = _setup(platforms.number, {"thing": _thing(kiwigridKind="battery")})
+    entity = rig.batches[0][0]
+    rig.coordinator.item_to_thing_uid = {"battery_backup_state_of_charge": "thing"}
+    rig.coordinator.data = {"battery_backup_state_of_charge": SimpleNamespace(parsed=SimpleNamespace(value=15))}
+    rig.coordinator.pending_backup_reserves[entity._device_id] = SimpleNamespace(value=25)
+    assert entity.native_value == 25
+    assert entity.assumed_state
+    assert entity.extra_state_attributes == {"pending": True, "confirmed_value": 15}
+    rig.coordinator.pending_backup_reserves.clear()
+    assert entity.native_value == 15
+    assert not entity.assumed_state

@@ -1,4 +1,8 @@
 {
+  "exceptions": {
+    "invalid_backup_reserve": {"message": "La réserve de secours doit être comprise entre {min} et 100 pour cent."},
+    "backup_reserve_failed": {"message": "Impossible de modifier la réserve de secours."}
+  },
   "title": "SOLARWATT Manager",
   "config": {
     "error": {
@@ -179,6 +183,9 @@
   },
   "entity": {
     "number": {
+      "backup_state_of_charge": {
+        "name": "Réserve de secours"
+      },
       "lowest_power": {
         "name": "Seuil de commutation"
       },

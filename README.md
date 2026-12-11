@@ -184,6 +184,9 @@ after its own random delay of up to 30 minutes, so the portal is not queried by 
 installations at once; until then the previous totals and ratios stay published. A
 failed daily request is not retried within the same poll but at the first Stats poll at
 least 15 minutes later.
+On the first day of a month or year, the corresponding total uses today's value
+without waiting for completed days; the delay still applies to cached independence
+ratios. The first request with an empty daily cache is not delayed.
 Reloading the integration or changing credentials clears these daily caches.
 
 Compared with the finance-only daily cache, regular analytics requests decrease from
@@ -253,7 +256,27 @@ HEMS metadata such as type, device state, optimization mode, switch state, and o
 
 ### Battery backup / emergency power
 
-The integration already exposes the following `/v12/battery` fields as ordinary
+**Current limitation: Setting the backup reserve to 0% is only possible in the
+SOLARWATT app, not through this integration.**
+
+The **Backup reserve** number entity lets you set the reserve up to 100% on
+cloud batteries that expose a reserve value. The lower bound is the battery's
+reported `state_of_charge_minimum` (the API rejects lower values), or 0% if the
+battery does not report one. For example, setting 25% sends
+`{"backup_state_of_charge": 0.25}` to `PATCH /v13/battery/{id}`. The call waits
+for the API response and reports write errors. The target is displayed immediately
+as an assumed state, with `pending: true` and the last readback in `confirmed_value`.
+After a successful write, the coordinator reads only the battery endpoint every
+5 seconds for up to 60 seconds. All pending batteries share this readback, and a
+recent normal battery poll is reused. The Flow, device and statistics intervals
+remain unchanged. Both the reserve control and the read-only backup state-of-charge
+sensor update when the API reports the value. Readback stops on confirmation,
+error, timeout or unloading. Failed writes restore the last readback immediately;
+an unconfirmed target is also cleared when readback stops.
+The existing reserve sensor continues to show only API readback.
+
+
+The integration already exposes the following `/v13/battery` fields as ordinary
 `sensor` entities on the battery device when the portal supplies them. This also
 applies to the KATEK SolBrid example in [issue #19](https://github.com/thokaro/solarwatt-manager-homeassistant/issues/19);
 no manufacturer-specific configuration is needed.
@@ -486,7 +509,7 @@ unlimited override. This setting applies to all switchable portal devices in the
 config entry and does not change an override already running.
 
 Switchable portal devices also have an **End override** button. It sends
-`DELETE /v12/device/{id}/optimization/state` and refreshes the device state.
+`DELETE /v13/device/{id}/optimization/state` and refreshes the device state.
 Ending an override is not an OFF command: the configured optimization determines
 what the device does next. The action does not edit schedules or optimization
 configuration. Portal errors are reported rather than treated as success.
@@ -500,7 +523,7 @@ These shares include grid supply and differ from the battery/PV composition of
 self-supply. They share one additional request per Flow poll; a temporary failure
 retains the last successful response without blocking other Flow sensors.
 
-The integration uses the KiwiGrid HEMS `/v12` API. The live
+The integration uses the KiwiGrid HEMS `/v13` API. The live
 `/home/selfsupply` endpoint adds four translated percentage sensors to this device:
 self-sufficiency, self-consumption, and the battery and PV shares of self-supply.
 For example, `self_sufficiency: 1.0` becomes **100 %**, while

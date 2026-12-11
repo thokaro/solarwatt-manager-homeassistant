@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode, urljoin
 
 from aiohttp import ClientError, ClientResponseError, ClientSession
 
-KIWIGRID_API_BASE = "https://hems.kiwigrid.com/v12"
+KIWIGRID_API_BASE = "https://hems.kiwigrid.com/v13"
 KIWIGRID_TOKEN_URL = "https://auth.energymanager.com/auth/realms/solarwatt/protocol/openid-connect/token"
 KIWIGRID_CLIENT_ID = "energy-monitor-home"
 KIWIGRID_AUTH_URL = "https://auth.energymanager.com/auth/realms/solarwatt/protocol/openid-connect/auth"
@@ -146,7 +146,7 @@ def _raise_for_login_http_error(status: int, *, where: str) -> None:
 
 
 class KiwiGridHEMSClient:
-    """Client for the KiwiGrid HEMS v12 API.
+    """Client for the KiwiGrid HEMS v13 API.
 
     The endpoint methods intentionally stay thin. Endpoint specific data
     normalization happens in the mapping functions below, grouped by endpoint.
@@ -543,43 +543,43 @@ class KiwiGridHEMSClient:
             raise KiwiGridHEMSProtocolError(f"{where} response is not a list")
         return [item for item in payload if isinstance(item, dict)]
 
-    # /v12/battery ---------------------------------------------------------
+    # /v13/battery ---------------------------------------------------------
     async def async_get_battery(self) -> list[dict[str, Any]]:
-        """Fetch battery details from /v12/battery."""
+        """Fetch battery details from /v13/battery."""
         return await self._async_get_list_endpoint(
             ENDPOINT_BATTERY,
-            where="GET /v12/battery",
+            where="GET /v13/battery",
         )
 
-    # /v12/device ----------------------------------------------------------
+    # /v13/device ----------------------------------------------------------
     async def async_get_devices(self) -> list[dict[str, Any]]:
-        """Fetch device overview from /v12/device."""
+        """Fetch device overview from /v13/device."""
         return await self._async_get_list_endpoint(
             ENDPOINT_DEVICE,
-            where="GET /v12/device",
+            where="GET /v13/device",
         )
 
     async def async_get_device_optimizations(self) -> list[dict[str, Any]]:
-        """Fetch device optimization metadata from /v12/device/optimization."""
+        """Fetch device optimization metadata from /v13/device/optimization."""
         return await self._async_get_list_endpoint(
             ENDPOINT_DEVICE_OPTIMIZATION,
-            where="GET /v12/device/optimization",
+            where="GET /v13/device/optimization",
         )
 
-    # /v12/pv-plant --------------------------------------------------------
+    # /v13/pv-plant --------------------------------------------------------
     async def async_get_pv_plants(self) -> list[dict[str, Any]]:
-        """Fetch PV plant details from /v12/pv-plant."""
+        """Fetch PV plant details from /v13/pv-plant."""
         return await self._async_get_list_endpoint(
             ENDPOINT_PV_PLANT,
-            where="GET /v12/pv-plant",
+            where="GET /v13/pv-plant",
         )
 
-    # /v12/evstation -------------------------------------------------------
+    # /v13/evstation -------------------------------------------------------
     async def async_get_evstations(self) -> list[dict[str, Any]]:
-        """Fetch EV station details from /v12/evstation."""
+        """Fetch EV station details from /v13/evstation."""
         return await self._async_get_list_endpoint(
             ENDPOINT_EVSTATION,
-            where="GET /v12/evstation",
+            where="GET /v13/evstation",
         )
 
     async def async_set_device_optimization_mode(
@@ -599,7 +599,7 @@ class KiwiGridHEMSClient:
             "PATCH",
             f"/device/{safe_device_id}/optimization/config",
             payload={"optimization_mode": mode},
-            where="PATCH /v12/device/{id}/optimization/config",
+            where="PATCH /v13/device/{id}/optimization/config",
         )
 
     async def async_update_device_optimization_config(
@@ -611,7 +611,23 @@ class KiwiGridHEMSClient:
             raise KiwiGridHEMSProtocolError("KiwiGrid HEMS device id is missing")
         await self._async_send_json(
             "PATCH", f"/device/{safe_device_id}/optimization/config",
-            payload=config, where="PATCH /v12/device/{id}/optimization/config",
+            payload=config, where="PATCH /v13/device/{id}/optimization/config",
+        )
+
+    async def async_set_battery_backup_state_of_charge(
+        self, device_id: str, backup_state_of_charge: float,
+    ) -> None:
+        """Set a battery's backup state-of-charge target."""
+        safe_device_id = quote(str(device_id or "").strip(), safe="")
+        if not safe_device_id:
+            raise KiwiGridHEMSProtocolError("KiwiGrid HEMS device id is missing")
+        path = f"/battery/{safe_device_id}"
+        payload = {"backup_state_of_charge": backup_state_of_charge}
+        await self._async_send_json(
+            "PATCH",
+            path,
+            payload=payload,
+            where="PATCH /v13/battery/{id}",
         )
 
     async def async_set_device_optimization_state(
@@ -640,7 +656,7 @@ class KiwiGridHEMSClient:
             "PUT",
             f"/device/{safe_device_id}/optimization/state",
             payload=payload,
-            where="PUT /v12/device/{id}/optimization/state",
+            where="PUT /v13/device/{id}/optimization/state",
         )
 
     async def async_clear_device_optimization_state(self, device_id: str) -> None:
@@ -652,7 +668,7 @@ class KiwiGridHEMSClient:
             await self._async_send_json(
                 "DELETE",
                 f"/device/{safe_device_id}/optimization/state",
-                where="DELETE /v12/device/{id}/optimization/state",
+                where="DELETE /v13/device/{id}/optimization/state",
             )
         except KiwiGridHEMSConnectionError as err:
             # KiwiGrid answers HTTP 502 when no override is active; the requested state is already reached.
@@ -660,32 +676,32 @@ class KiwiGridHEMSClient:
                 raise
             _LOGGER.debug("No active KiwiGrid HEMS override to end")
 
-    # /v12/plug ------------------------------------------------------------
+    # /v13/plug ------------------------------------------------------------
     async def async_get_plugs(self) -> list[dict[str, Any]]:
-        """Fetch smart plug details from /v12/plug."""
+        """Fetch smart plug details from /v13/plug."""
         return await self._async_get_list_endpoint(
             ENDPOINT_PLUG,
-            where="GET /v12/plug",
+            where="GET /v13/plug",
         )
 
-    # /v12/smart-heater ----------------------------------------------------
+    # /v13/smart-heater ----------------------------------------------------
     async def async_get_smart_heaters(self) -> list[dict[str, Any]]:
-        """Fetch smart heater details from /v12/smart-heater."""
+        """Fetch smart heater details from /v13/smart-heater."""
         return await self._async_get_list_endpoint(
             ENDPOINT_SMART_HEATER,
-            where="GET /v12/smart-heater",
+            where="GET /v13/smart-heater",
         )
 
-    # /v12/energy-flow -----------------------------------------------------
+    # /v13/energy-flow -----------------------------------------------------
     async def async_get_energy_flow(self) -> dict[str, Any]:
-        """Fetch the live energy flow from /v12/energy-flow."""
+        """Fetch the live energy flow from /v13/energy-flow."""
         payload = await self._async_get_json(
             ENDPOINT_ENERGY_FLOW,
-            where="GET /v12/energy-flow",
+            where="GET /v13/energy-flow",
         )
         if not isinstance(payload, dict):
             raise KiwiGridHEMSProtocolError(
-                "GET /v12/energy-flow response is not an object"
+                "GET /v13/energy-flow response is not an object"
             )
         return payload
 
@@ -693,11 +709,11 @@ class KiwiGridHEMSClient:
         """Fetch live self-supply ratios without a time range."""
         payload = await self._async_get_json(
             ENDPOINT_HOME_SELFSUPPLY,
-            where="GET /v12/home/selfsupply",
+            where="GET /v13/home/selfsupply",
         )
         if not isinstance(payload, dict):
             raise KiwiGridHEMSProtocolError(
-                "GET /v12/home/selfsupply response is not an object"
+                "GET /v13/home/selfsupply response is not an object"
             )
         return payload
 
@@ -705,27 +721,27 @@ class KiwiGridHEMSClient:
         """Fetch current consumption shares without a time range."""
         payload = await self._async_get_json(
             ENDPOINT_HOME_CONSUMPTION_COMPOSITION,
-            where="GET /v12/home/consumption/composition",
+            where="GET /v13/home/consumption/composition",
         )
         if not isinstance(payload, dict):
             raise KiwiGridHEMSProtocolError("Consumption composition response is not an object")
         return payload
 
     async def async_get_home_consumption_consumers(self) -> list[dict[str, Any]]:
-        """Fetch live consumer consumption from /v12/home/consumption/consumers."""
+        """Fetch live consumer consumption from /v13/home/consumption/consumers."""
         return await self._async_get_list_endpoint(
             ENDPOINT_HOME_CONSUMPTION_CONSUMERS,
-            where="GET /v12/home/consumption/consumers",
+            where="GET /v13/home/consumption/consumers",
         )
 
-    # /v12/analytics/consumption ------------------------------------------
+    # /v13/analytics/consumption ------------------------------------------
     async def async_get_analytics_consumption(
         self,
         *,
         from_time: datetime | None = None,
         to_time: datetime | None = None,
     ) -> dict[str, Any]:
-        """Fetch today's consumption analytics from /v12/analytics/consumption."""
+        """Fetch today's consumption analytics from /v13/analytics/consumption."""
         return await self._async_get_analytics_timeseries(
             "analytics_consumption",
             from_time=from_time,
@@ -775,14 +791,14 @@ class KiwiGridHEMSClient:
             period="month",
         )
 
-    # /v12/analytics/production -------------------------------------------
+    # /v13/analytics/production -------------------------------------------
     async def async_get_analytics_production(
         self,
         *,
         from_time: datetime | None = None,
         to_time: datetime | None = None,
     ) -> dict[str, Any]:
-        """Fetch today's production analytics from /v12/analytics/production."""
+        """Fetch today's production analytics from /v13/analytics/production."""
         return await self._async_get_analytics_timeseries(
             "analytics_production",
             from_time=from_time,
@@ -832,14 +848,14 @@ class KiwiGridHEMSClient:
             period="month",
         )
 
-    # /v12/analytics/storage ----------------------------------------------
+    # /v13/analytics/storage ----------------------------------------------
     async def async_get_analytics_storage(
         self,
         *,
         from_time: datetime | None = None,
         to_time: datetime | None = None,
     ) -> dict[str, Any]:
-        """Fetch today's storage analytics from /v12/analytics/storage."""
+        """Fetch today's storage analytics from /v13/analytics/storage."""
         return await self._async_get_analytics_timeseries(
             "analytics_storage",
             from_time=from_time,
@@ -889,14 +905,14 @@ class KiwiGridHEMSClient:
             period="month",
         )
 
-    # /v12/analytics/independence -----------------------------------------
+    # /v13/analytics/independence -----------------------------------------
     async def async_get_analytics_independence(
         self,
         *,
         from_time: datetime | None = None,
         to_time: datetime | None = None,
     ) -> dict[str, Any]:
-        """Fetch today's independence analytics from /v12/analytics/independence."""
+        """Fetch today's independence analytics from /v13/analytics/independence."""
         return await self._async_get_analytics_timeseries(
             "analytics_independence",
             from_time=from_time,
@@ -931,14 +947,14 @@ class KiwiGridHEMSClient:
             period="month",
         )
 
-    # /v12/analytics/finance ----------------------------------------------
+    # /v13/analytics/finance ----------------------------------------------
     async def async_get_analytics_finance(
         self,
         *,
         from_time: datetime | None = None,
         to_time: datetime | None = None,
     ) -> dict[str, Any]:
-        """Fetch today's finance analytics from /v12/analytics/finance."""
+        """Fetch today's finance analytics from /v13/analytics/finance."""
         return await self._async_get_analytics_timeseries(
             "analytics_finance",
             from_time=from_time,
@@ -974,14 +990,14 @@ class KiwiGridHEMSClient:
         )
 
     async def async_get_user_profile(self) -> dict[str, Any]:
-        """Fetch user profile preferences from /v12/user/profile."""
+        """Fetch user profile preferences from /v13/user/profile."""
         payload = await self._async_get_json(
             ENDPOINT_USER_PROFILE,
-            where="GET /v12/user/profile",
+            where="GET /v13/user/profile",
         )
         if not isinstance(payload, dict):
             raise KiwiGridHEMSProtocolError(
-                "GET /v12/user/profile response is not an object"
+                "GET /v13/user/profile response is not an object"
             )
         return payload
 
@@ -1022,7 +1038,7 @@ class KiwiGridHEMSClient:
             "to": _format_analytics_time(end),
             **query_values,
         }
-        where = f"GET /v12{endpoint}{where_period}"
+        where = f"GET /v13{endpoint}{where_period}"
         payload = await self._async_get_json(
             f"{endpoint}?{urlencode(query_values)}",
             where=where,
@@ -1144,7 +1160,7 @@ def hems_payloads_to_items(
     return [item for item in items if item is not None]
 
 
-# /v12/battery -------------------------------------------------------------
+# /v13/battery -------------------------------------------------------------
 
 
 def _defined_items(
@@ -1155,7 +1171,7 @@ def _defined_items(
 
 
 def battery_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Map /v12/battery payloads to items."""
+    """Map /v13/battery payloads to items."""
     items: list[dict[str, Any]] = []
     for battery in payload:
         prefix = _hems_prefix("battery", battery)
@@ -1177,11 +1193,11 @@ def battery_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[st
     return items
 
 
-# /v12/pv-plant ------------------------------------------------------------
+# /v13/pv-plant ------------------------------------------------------------
 
 
 def pv_plant_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Map /v12/pv-plant payloads to items."""
+    """Map /v13/pv-plant payloads to items."""
     items: list[dict[str, Any]] = []
     for pv_plant in payload:
         prefix = _hems_prefix("pv_plant", pv_plant)
@@ -1197,11 +1213,11 @@ def pv_plant_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[s
     return items
 
 
-# /v12/evstation -----------------------------------------------------------
+# /v13/evstation -----------------------------------------------------------
 
 
 def evstation_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Map /v12/evstation payloads to items."""
+    """Map /v13/evstation payloads to items."""
     items: list[dict[str, Any]] = []
     for evstation in payload:
         prefix = _hems_prefix("evstation", evstation)
@@ -1215,11 +1231,11 @@ def evstation_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[
     return items
 
 
-# /v12/plug ----------------------------------------------------------------
+# /v13/plug ----------------------------------------------------------------
 
 
 def plug_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Map /v12/plug payloads to items."""
+    """Map /v13/plug payloads to items."""
     items: list[dict[str, Any]] = []
     for plug in payload:
         prefix = _hems_prefix("plug", plug)
@@ -1227,13 +1243,13 @@ def plug_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, 
     return items
 
 
-# /v12/smart-heater --------------------------------------------------------
+# /v13/smart-heater --------------------------------------------------------
 
 
 def smart_heater_endpoint_to_items(
     payload: Iterable[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Map /v12/smart-heater payloads to items."""
+    """Map /v13/smart-heater payloads to items."""
     items: list[dict[str, Any]] = []
     for heater in payload:
         prefix = _hems_prefix("smart_heater", heater)
@@ -1259,7 +1275,7 @@ def smart_heater_endpoint_to_items(
     return items
 
 
-# /v12/energy-flow ---------------------------------------------------------
+# /v13/energy-flow ---------------------------------------------------------
 
 
 def energy_flow_endpoint_to_items(
@@ -1267,7 +1283,7 @@ def energy_flow_endpoint_to_items(
     *,
     device_names_by_id: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Map /v12/energy-flow payloads to dedicated KiwiGrid Flow items."""
+    """Map /v13/energy-flow payloads to dedicated KiwiGrid Flow items."""
     if not isinstance(payload, Mapping):
         return []
 
@@ -1364,7 +1380,7 @@ def consumption_composition_to_items(payload: dict[str, Any]) -> list[dict[str, 
 
 
 def consumers_endpoint_to_items(payload: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Map /v12/home/consumption/consumers payloads to KiwiGrid Flow items."""
+    """Map /v13/home/consumption/consumers payloads to KiwiGrid Flow items."""
     items: list[dict[str, Any] | None] = []
     for consumer in payload:
         if not isinstance(consumer, Mapping):
@@ -1464,7 +1480,7 @@ def _formatted_number_state(value: Any, unit: str, *, decimals: int) -> str:
     return f"{numeric:.{decimals}f}".rstrip("0").rstrip(".") + suffix
 
 
-# /v12/device --------------------------------------------------------------
+# /v13/device --------------------------------------------------------------
 
 
 def device_endpoint_to_items(
@@ -1472,7 +1488,7 @@ def device_endpoint_to_items(
     *,
     skip_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Map /v12/device payloads to items.
+    """Map /v13/device payloads to items.
 
     Devices that are already represented by endpoint-specific payloads are
     skipped to avoid duplicate entities for the same physical device.
@@ -1490,7 +1506,7 @@ def device_endpoint_to_items(
     return items
 
 
-# /v12/analytics time series ----------------------------------------------
+# /v13/analytics time series ----------------------------------------------
 
 
 def _analytics_payload_to_items(
@@ -1930,7 +1946,7 @@ def _items_for_hems_payload(kind: str, payload: dict[str, Any]) -> list[dict[str
 def _hems_thing_properties(kind: str, payload: dict[str, Any], title: str) -> dict[str, str]:
     model = _hems_device_model(payload, title)
     is_synthetic_hems_device = _is_synthetic_hems_kind(kind)
-    generated_label = "KiwiGrid HEMS v12" if is_synthetic_hems_device else str(model or title).strip()
+    generated_label = "KiwiGrid HEMS v13" if is_synthetic_hems_device else str(model or title).strip()
     props: dict[str, str] = {
         "thingTypeTitle": title,
         "thingTypeCategory": "KIWIGRID_HEMS",
@@ -2088,18 +2104,18 @@ def _hems_kind_title(kind: str) -> str:
 
 def _hems_kind_endpoint(kind: str) -> str:
     return {
-        "battery": "/v12/battery",
-        "pv_plant": "/v12/pv-plant",
-        "evstation": "/v12/evstation",
-        "plug": "/v12/plug",
-        "smart_heater": "/v12/smart-heater",
-        "device": "/v12/device",
-        "analytics_consumption": "/v12/analytics/consumption",
-        "analytics_production": "/v12/analytics/production",
-        "analytics_storage": "/v12/analytics/storage",
-        "analytics_independence": "/v12/analytics/independence",
-        "analytics_finance": "/v12/analytics/finance",
-    }.get(kind, "/v12")
+        "battery": "/v13/battery",
+        "pv_plant": "/v13/pv-plant",
+        "evstation": "/v13/evstation",
+        "plug": "/v13/plug",
+        "smart_heater": "/v13/smart-heater",
+        "device": "/v13/device",
+        "analytics_consumption": "/v13/analytics/consumption",
+        "analytics_production": "/v13/analytics/production",
+        "analytics_storage": "/v13/analytics/storage",
+        "analytics_independence": "/v13/analytics/independence",
+        "analytics_finance": "/v13/analytics/finance",
+    }.get(kind, "/v13")
 
 # Shared item helpers ------------------------------------------------------
 

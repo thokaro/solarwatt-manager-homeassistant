@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from math import isfinite, isclose
 from functools import partial
 
@@ -10,13 +11,18 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .client import SolarwattError
 from .const import SOLARWATTConfigEntry, build_thing_device_info, get_device_registry_anchor
 from .entity_helpers import (
+    build_thing_backup_state_of_charge_unique_id,
     build_thing_optimization_config_unique_id,
+    is_hems_battery_thing,
     optimization_config_value,
     setup_hems_control_entities,
     supports_optimization_config,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 DESCRIPTIONS = tuple(
     NumberEntityDescription(
@@ -60,6 +66,14 @@ async def async_setup_entry(
                 description=description,
             ),
         )
+    setup_hems_control_entities(
+        entry,
+        async_add_entities,
+        is_hems_battery_thing,
+        lambda uid, thing, device_id, selected: SOLARWATTBackupStateOfChargeNumber(
+            entry.runtime_data, entry.entry_id, uid, thing, device_id, selected,
+        ),
+    )
 
 
 class SOLARWATTOptimizationNumber(CoordinatorEntity, NumberEntity):
@@ -112,3 +126,92 @@ class SOLARWATTOptimizationNumber(CoordinatorEntity, NumberEntity):
             )
         except Exception as err:
             raise HomeAssistantError(f"Unable to update optimization setting: {err}") from err
+
+
+class SOLARWATTBackupStateOfChargeNumber(CoordinatorEntity, NumberEntity):
+    _attr_has_entity_name = True
+    entity_description = NumberEntityDescription(
+        key="backup_state_of_charge",
+        translation_key="backup_state_of_charge",
+        native_unit_of_measurement="%",
+        device_class=NumberDeviceClass.BATTERY,
+        native_min_value=0,
+        native_max_value=100,
+        native_step=5,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+    )
+
+    def __init__(self, coordinator, entry_id: str, thing_uid: str, thing: dict,
+                 device_id: str, selected: set[str] | None) -> None:
+        super().__init__(coordinator)
+        self._thing_uid = thing_uid
+        self._device_id = device_id
+        self._attr_unique_id = build_thing_backup_state_of_charge_unique_id(entry_id, thing_uid)
+        self._attr_device_info = build_thing_device_info(
+            coordinator.hass, get_device_registry_anchor(coordinator.entry),
+            thing, coordinator.things, selected, str(coordinator.client.host or ""),
+            config_entry_id=entry_id,
+        )
+
+    def _current_value(self) -> float | None:
+        return self._item_value("_backup_state_of_charge")
+
+    def _item_value(self, suffix: str) -> float | None:
+        for item_name, thing_uid in self.coordinator.item_to_thing_uid.items():
+            if thing_uid != self._thing_uid or not item_name.endswith(suffix):
+                continue
+            item = (self.coordinator.data or {}).get(item_name)
+            if item is None:
+                continue
+            try:
+                raw_value = item.parsed.value
+                if isinstance(raw_value, bool):
+                    continue
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                continue
+            if isfinite(value):
+                return value
+        return None
+
+    @property
+    def native_min_value(self) -> float:
+        """Use the battery's advertised minimum, which the API enforces for the reserve."""
+        minimum = self._item_value("_state_of_charge_minimum")
+        return min(max(minimum, 0.0), 100.0) if minimum is not None else 0.0
+
+    @property
+    def native_value(self) -> float | None:
+        pending = self.coordinator.pending_backup_reserves.get(self._device_id)
+        return pending.value if pending else self._current_value()
+
+    @property
+    def assumed_state(self) -> bool:
+        return self._device_id in self.coordinator.pending_backup_reserves
+
+    @property
+    def extra_state_attributes(self) -> dict[str, float | bool | None]:
+        return {"pending": self.assumed_state, "confirmed_value": self._current_value()}
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._current_value() is not None
+
+    async def async_set_native_value(self, value: float) -> None:
+        minimum = self.native_min_value
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not minimum <= value <= 100:
+            raise HomeAssistantError(
+                translation_domain="solarwatt_manager", translation_key="invalid_backup_reserve",
+                translation_placeholders={"min": f"{minimum:g}"},
+            )
+        try:
+            await self.coordinator.async_update_hems_battery_backup_state_of_charge(
+                self._device_id,
+                value,
+            )
+        except SolarwattError as err:
+            _LOGGER.warning("Unable to set battery backup reserve to %s%%: %s", value, err)
+            raise HomeAssistantError(
+                translation_domain="solarwatt_manager", translation_key="backup_reserve_failed",
+            ) from err

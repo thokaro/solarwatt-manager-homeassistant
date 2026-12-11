@@ -673,10 +673,10 @@ def _kiwigrid_hems_selection_thing() -> dict[str, Any]:
         "properties": {
             "thingTypeTitle": "KiwiGrid Stats",
             "thingTypeCategory": "KIWIGRID_HEMS",
-            "kiwigridEndpoint": "/v12/analytics/consumption",
+            "kiwigridEndpoint": "/v13/analytics/consumption",
             "kiwigridKind": "analytics_consumption",
-            "generatedLabel": "KiwiGrid HEMS v12",
-            "model": "KiwiGrid HEMS v12",
+            "generatedLabel": "KiwiGrid HEMS v13",
+            "model": "KiwiGrid HEMS v13",
         },
         "channels": [
             {
@@ -688,7 +688,7 @@ def _kiwigrid_hems_selection_thing() -> dict[str, Any]:
                     "hems_analytics_consumption_today_consumption_powerconsumed"
                 ],
                 "properties": {
-                    "kiwigrid.endpoint": "/v12/analytics/consumption",
+                    "kiwigrid.endpoint": "/v13/analytics/consumption",
                     "kiwigrid.kind": "analytics_consumption",
                     "kig.meta.scope": "kiwigrid_hems",
                 },

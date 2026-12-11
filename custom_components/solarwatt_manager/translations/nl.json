@@ -1,4 +1,8 @@
 {
+  "exceptions": {
+    "invalid_backup_reserve": {"message": "De noodreserve moet tussen {min} en 100 procent liggen."},
+    "backup_reserve_failed": {"message": "De noodreserve kon niet worden bijgewerkt."}
+  },
   "title": "SOLARWATT Manager",
   "config": {
     "error": {
@@ -179,6 +183,9 @@
   },
   "entity": {
     "number": {
+      "backup_state_of_charge": {
+        "name": "Noodreserve"
+      },
       "lowest_power": {
         "name": "Schakeldrempel"
       },

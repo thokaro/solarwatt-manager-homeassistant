@@ -74,12 +74,16 @@ def _load_coordinator_module():
             "homeassistant.core": make_module(
                 "homeassistant.core",
                 HomeAssistant=object,
+                callback=lambda func: func,
             ),
             "homeassistant.exceptions": make_module(
                 "homeassistant.exceptions",
                 ConfigEntryAuthFailed=ConfigEntryAuthFailed,
             ),
             "homeassistant.helpers": make_module("homeassistant.helpers"),
+            "homeassistant.helpers.event": make_module(
+                "homeassistant.helpers.event", async_call_later=lambda *args: lambda: None,
+            ),
             "homeassistant.helpers.update_coordinator": make_module(
                 "homeassistant.helpers.update_coordinator",
                 DataUpdateCoordinator=DataUpdateCoordinator,
@@ -98,6 +102,7 @@ def _load_coordinator_module():
                 f"{package_name}.entity_helpers",
                 detach_entityless_thing_devices=lambda *args: None,
                 ensure_parent_devices_registered=lambda *args: None,
+                get_hems_device_id=lambda thing, uid: thing.get("properties", {}).get("identifier", uid),
                 update_manager_device_info=lambda *args: None,
             ),
             f"{package_name}.hems_api": make_module(
@@ -325,7 +330,7 @@ def test_partial_auth_failure_starts_reauth_without_hiding_cloud_data():
 def test_hems_endpoint_partial_failure_keeps_source_available(caplog):
     coordinator, _, client = _coordinator(local_enabled=False)
     client.hems_partial_errors = (
-        "analytics_finance_year: Timeout while requesting GET /v12/analytics/finance year",
+        "analytics_finance_year: Timeout while requesting GET /v13/analytics/finance year",
     )
 
     with caplog.at_level(logging.WARNING):
@@ -584,3 +589,300 @@ def test_dynamic_tariff_mode_refreshes_metadata():
     )
     coordinator.async_refresh_things.assert_awaited_once()
     coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error", [None, SolarwattError("write failed")])
+def test_backup_reserve_awaits_write_and_only_schedules_on_success(error):
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    client.async_set_hems_battery_backup_state_of_charge = AsyncMock(side_effect=error)
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._hems_last_attempt = 123
+    async def run():
+        operation = coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25)
+        if error:
+            with pytest.raises(SolarwattError, match="write failed"):
+                await operation
+        else:
+            await operation
+    asyncio.run(run())
+    client.async_set_hems_battery_backup_state_of_charge.assert_awaited_once_with(
+        "battery", 0.25, username="cloud-user", password="cloud-password",
+    )
+    if error:
+        coordinator.async_request_refresh.assert_not_awaited()
+        assert coordinator._hems_last_attempt == 123
+    else:
+        assert coordinator._cancel_backup_poll is not None
+        coordinator.async_request_refresh.assert_not_awaited()
+        assert coordinator._hems_last_attempt == 123
+
+
+@pytest.mark.parametrize("value", [-1, -0.01, 101, True, float("nan"), float("inf"), "25"])
+def test_backup_reserve_rejects_invalid_percentage(value):
+    coordinator, _, _ = _coordinator()
+    with pytest.raises(SolarwattError):
+        asyncio.run(coordinator.async_update_hems_battery_backup_state_of_charge("battery", value))
+
+
+def test_backup_reserve_cancellation_stops_write_without_background_refresh():
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    coordinator.async_request_refresh = AsyncMock()
+    async def run():
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+        async def write(*args, **kwargs):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+        client.async_set_hems_battery_backup_state_of_charge = write
+        task = asyncio.create_task(coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert stopped.is_set()
+        coordinator.async_request_refresh.assert_not_awaited()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("value", [10, 100])
+def test_backup_reserve_accepts_bounds(value):
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    client.async_set_hems_battery_backup_state_of_charge = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    asyncio.run(coordinator.async_update_hems_battery_backup_state_of_charge("battery", value))
+    client.async_set_hems_battery_backup_state_of_charge.assert_awaited_once_with(
+        "battery", value / 100, username="cloud-user", password="cloud-password",
+    )
+
+
+@pytest.mark.parametrize("result", ["confirmed", "timeout", "unload"])
+def test_backup_reserve_pending_readback_and_cleanup(monkeypatch, result):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    coordinator, _, client = _coordinator()
+    timers = []
+    cancel_timer = Mock()
+    def schedule(hass, delay, callback):
+        timers.append((delay, callback))
+        return cancel_timer if delay == 60 else Mock()
+    monkeypatch.setattr(coordinator_module, "async_call_later", schedule)
+    async def write(*args, **kwargs):
+        assert coordinator.pending_backup_reserves["battery"].value == 25
+    client.async_set_hems_battery_backup_state_of_charge = AsyncMock(side_effect=write)
+    coordinator.async_request_refresh = AsyncMock()
+    asyncio.run(coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25))
+    assert timers[0][0] == 60
+    assert timers[1][0] == 5
+    coordinator.item_to_thing_uid = {"battery_backup_state_of_charge": "thing"}
+    coordinator.things = {"thing": {"properties": {"identifier": "battery"}}}
+    coordinator._confirm_backup_reserves({
+        "battery_backup_state_of_charge": SimpleNamespace(parsed=SimpleNamespace(value=15)),
+    })
+    assert coordinator.pending_backup_reserves["battery"].value == 25
+    if result == "confirmed":
+        coordinator._confirm_backup_reserves({
+            "battery_backup_state_of_charge": SimpleNamespace(parsed=SimpleNamespace(value=25)),
+        })
+        cancel_timer.assert_called_once()
+    elif result == "timeout":
+        timers[0][1](None)
+    else:
+        coordinator.clear_pending_backup_reserves()
+        cancel_timer.assert_called_once()
+    assert not coordinator.pending_backup_reserves
+
+
+def test_failed_backup_write_restores_readback_immediately():
+    coordinator, _, client = _coordinator()
+    async def fail(*args, **kwargs):
+        assert coordinator.pending_backup_reserves["battery"].value == 25
+        raise SolarwattError("write failed")
+    client.async_set_hems_battery_backup_state_of_charge = fail
+    with pytest.raises(SolarwattError):
+        asyncio.run(coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25))
+    assert not coordinator.pending_backup_reserves
+
+
+def test_old_backup_write_failure_does_not_remove_newer_target():
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    coordinator.async_request_refresh = AsyncMock()
+    async def run():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        async def write(device_id, value, **kwargs):
+            if value == 0.25:
+                started.set()
+                await release.wait()
+                raise SolarwattError("old write failed")
+        client.async_set_hems_battery_backup_state_of_charge = write
+        old = asyncio.create_task(coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25))
+        await started.wait()
+        await coordinator.async_update_hems_battery_backup_state_of_charge("battery", 30)
+        release.set()
+        with pytest.raises(SolarwattError):
+            await old
+        assert coordinator.pending_backup_reserves["battery"].value == 30
+    asyncio.run(run())
+
+
+def test_unload_during_backup_write_does_not_schedule_timer(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    coordinator, _, client = _coordinator()
+    schedule = Mock()
+    monkeypatch.setattr(coordinator_module, "async_call_later", schedule)
+    coordinator.async_request_refresh = AsyncMock()
+    async def write(*args, **kwargs):
+        coordinator.clear_pending_backup_reserves()
+    client.async_set_hems_battery_backup_state_of_charge = write
+    asyncio.run(coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25))
+    schedule.assert_not_called()
+    coordinator.async_request_refresh.assert_not_awaited()
+    assert not coordinator.pending_backup_reserves
+
+
+def test_targeted_reserve_readback_updates_sensor_without_other_requests(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(coordinator_module, "parse_state", lambda state, *args: SimpleNamespace(value=float(state.split()[0])))
+    coordinator, _, client = _coordinator()
+    coordinator.item_to_thing_uid = {"battery_backup_state_of_charge": "battery"}
+    old = _item("battery_backup_state_of_charge", "30 %")
+    coordinator._hems_items_cache = [old, _item("other", "99")]
+    coordinator.data = {"battery_backup_state_of_charge": coordinator._to_item(old["name"], old), "other": object()}
+    preserved = coordinator.data["other"]
+    coordinator.pending_backup_reserves["battery"] = coordinator_module.PendingBackupReserve(10, lambda: None)
+    client.async_get_hems_battery_items = AsyncMock(return_value=[_item("battery_backup_state_of_charge", "10 %")])
+    asyncio.run(coordinator._async_readback_backup_reserves())
+    assert coordinator.data["battery_backup_state_of_charge"].parsed.value == 10
+    assert coordinator.data["other"] is preserved
+    assert coordinator._hems_items_cache[0]["state"] == "10 %"
+    assert not coordinator.pending_backup_reserves
+    assert coordinator._cancel_backup_poll is None
+    assert client.local_calls == client.flow_calls == client.hems_calls == 0
+    client.async_get_hems_battery_items.assert_awaited_once()
+
+
+def test_failed_reserve_readback_stops_instead_of_retrying():
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    coordinator.pending_backup_reserves["battery"] = coordinator_module.PendingBackupReserve(10, lambda: None)
+    client.async_get_hems_battery_items = AsyncMock(side_effect=SolarwattError("unavailable"))
+    asyncio.run(coordinator._async_readback_backup_reserves())
+    assert not coordinator.pending_backup_reserves
+    assert coordinator._cancel_backup_poll is None
+    client.async_get_hems_battery_items.assert_awaited_once()
+
+
+def test_backup_readback_five_second_schedule_is_bounded_and_shared(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    now = 0.0
+    timers = []
+    def schedule(hass, delay, callback):
+        timer = {"at": now + delay, "callback": callback, "cancelled": False}
+        timers.append(timer)
+        def cancel():
+            timer["cancelled"] = True
+        return cancel
+    monkeypatch.setattr(coordinator_module, "async_call_later", schedule)
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: now)
+    coordinator, _, client = _coordinator()
+    coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+    coordinator._hems_flow_scan_interval = 30
+    interval = coordinator.update_interval
+    client.async_set_hems_battery_backup_state_of_charge = AsyncMock()
+    client.async_get_hems_battery_items = AsyncMock(return_value=[])
+    async def run():
+        nonlocal now
+        await coordinator.async_update_hems_battery_backup_state_of_charge("battery-a", 25)
+        await coordinator.async_update_hems_battery_backup_state_of_charge("battery-b", 30)
+        assert len([t for t in timers if t["at"] == 5]) == 1
+        for tick in range(5, 66, 5):
+            now = float(tick)
+            for timer in list(timers):
+                if not timer["cancelled"] and timer["at"] <= now:
+                    timer["cancelled"] = True
+                    timer["callback"](None)
+            task = coordinator._backup_readback_task
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        assert client.async_get_hems_battery_items.await_count == 11
+        assert not coordinator.pending_backup_reserves
+        assert coordinator._cancel_backup_poll is None
+        assert coordinator.update_interval == interval
+        assert coordinator._hems_flow_scan_interval == 30
+        assert client.hems_calls == client.flow_calls == client.local_calls == 0
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stop", ["unload", "timeout"])
+def test_backup_readback_cancels_inflight_request_without_late_publish(monkeypatch, stop):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    timers = []
+    monkeypatch.setattr(coordinator_module, "async_call_later", lambda hass, delay, callback: (timers.append((delay, callback)) or (lambda: None)))
+    coordinator, _, client = _coordinator()
+    coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+    client.async_set_hems_battery_backup_state_of_charge = AsyncMock()
+    async def run():
+        entered = asyncio.Event()
+        exited = asyncio.Event()
+        async def read(**kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                exited.set()
+        client.async_get_hems_battery_items = read
+        await coordinator.async_update_hems_battery_backup_state_of_charge("battery", 25)
+        coordinator.async_update_listeners = Mock()
+        next(callback for delay, callback in timers if delay == 5)(None)
+        task = coordinator._backup_readback_task
+        await entered.wait()
+        if stop == "unload":
+            await coordinator.async_stop_backup_readback()
+            coordinator.async_update_listeners.assert_not_called()
+        else:
+            next(callback for delay, callback in timers if delay == 60)(None)
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            coordinator.async_update_listeners.assert_called_once()
+        assert exited.is_set()
+        assert not coordinator.pending_backup_reserves
+        assert coordinator._backup_readback_task is None
+        assert coordinator._cancel_backup_poll is None
+        assert coordinator.data == {}
+    asyncio.run(run())
+
+
+def test_recent_normal_battery_poll_is_reused_by_fast_readback(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    coordinator.pending_backup_reserves["battery"] = coordinator_module.PendingBackupReserve(10, lambda: None)
+    coordinator._hems_battery_last_attempt = 100
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: 103)
+    client.async_get_hems_battery_items = AsyncMock()
+    asyncio.run(coordinator._async_readback_backup_reserves())
+    client.async_get_hems_battery_items.assert_not_awaited()
+    assert coordinator._cancel_backup_poll is not None

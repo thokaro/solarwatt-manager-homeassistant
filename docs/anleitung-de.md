@@ -76,6 +76,14 @@ Beim Power-unavailable-Schwellwert `3` bleibt bei den ersten beiden aufeinanderf
 
 Monats- und Jahres-Energiesummen kombinieren zwischengespeicherte abgeschlossene Tage mit dem heutigen Wert. Korrekturen abgeschlossener Tage erscheinen beim nächsten täglichen Abruf. Monats- und Jahresquoten für Autarkie und Eigenverbrauch werden einmal täglich aktualisiert; heutige Quoten folgen dem Stats-Intervall. Nach Mitternacht aktualisiert jede Installation diese Tageswerte beim ersten Stats-Abruf nach einer eigenen, zufälligen Wartezeit von bis zu 30 Minuten; bis dahin bleiben die bisherigen Summen und Quoten stehen. Ein fehlgeschlagener Tagesabruf wird beim ersten Stats-Abruf nach frühestens 15 Minuten wiederholt. Neuladen der Integration leert diese täglichen Caches und den Profil-Cache.
 
+## Notstromreserve einstellen
+
+Bei unterstützten Cloud-Batterien lässt sich die **Notstromreserve** über die neue Zahlen-Entität einstellen. Die Untergrenze richtet sich nach dem vom Gerät gemeldeten Mindestwert.
+
+**Aktuell kann die Notstromreserve nur über die SOLARWATT App auf 0 % gestellt werden, nicht über diese Integration.**
+
+Der eingestellte Zielwert wird sofort als vorläufig angezeigt (`pending: true`); `confirmed_value` enthält den zuletzt bestätigten Wert. Nach erfolgreichem Schreiben wird der Batteriewert alle 5 Sekunden für höchstens 60 Sekunden abgefragt. Bei einem Fehler oder ausbleibender Bestätigung wird wieder der ausgelesene Wert angezeigt.
+
 ## Sensoren zuordnen
 
 ### Lokaler und Online-Energiefluss

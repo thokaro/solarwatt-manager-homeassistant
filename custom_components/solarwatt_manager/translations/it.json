@@ -1,4 +1,8 @@
 {
+  "exceptions": {
+    "invalid_backup_reserve": {"message": "La riserva di backup deve essere compresa tra {min} e 100 percento."},
+    "backup_reserve_failed": {"message": "Impossibile aggiornare la riserva di backup."}
+  },
   "title": "SOLARWATT Manager",
   "config": {
     "error": {
@@ -179,6 +183,9 @@
   },
   "entity": {
     "number": {
+      "backup_state_of_charge": {
+        "name": "Riserva di backup"
+      },
       "lowest_power": {
         "name": "Soglia di commutazione"
       },

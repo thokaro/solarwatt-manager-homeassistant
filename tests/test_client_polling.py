@@ -817,3 +817,67 @@ def test_incomplete_tariff_prevents_any_config_write(monkeypatch, tariff, field)
         ))
     update.assert_not_awaited()
     assert payload[0]["config"]["dynamic_tariff"] is tariff
+
+
+@pytest.mark.parametrize("error", [None, FakeKiwiGridHEMSError("write failed"), TimeoutError()])
+def test_backup_reserve_invalidates_battery_cache_only_after_success(monkeypatch, error):
+    from unittest.mock import AsyncMock
+
+    client = _client()
+    hems = client._get_hems_client("user", "password")
+    update = AsyncMock(side_effect=error)
+    monkeypatch.setattr(hems, "async_set_battery_backup_state_of_charge", update, raising=False)
+    cached = [{"backup_state_of_charge": 0.15}]
+    client._hems_payload_cache["batteries"] = cached
+    async def run():
+        operation = client.async_set_hems_battery_backup_state_of_charge(
+            "battery", 0.25, username="user", password="password",
+        )
+        if error:
+            with pytest.raises(client_module.SolarwattConnectionError):
+                await operation
+        else:
+            await operation
+    asyncio.run(run())
+    update.assert_awaited_once_with("battery", 0.25)
+    if error:
+        assert client._hems_payload_cache["batteries"] is cached
+    else:
+        assert "batteries" not in client._hems_payload_cache
+
+
+def test_pending_reserve_poll_fetches_battery_once_and_reuses_other_payloads():
+    from unittest.mock import AsyncMock
+
+    client = _client()
+    kwargs = {"username": "user", "password": "password", "profile_cache_interval": 3600}
+    asyncio.run(client.async_get_hems_items(**kwargs))
+    hems = client._hems_client
+    battery = AsyncMock(return_value=[{"backup_state_of_charge": 0.1}])
+    hems.async_get_battery = battery
+    before = dict(hems.calls)
+    previous = captured_payloads[-1]
+    asyncio.run(client.async_get_hems_battery_items(username="user", password="password"))
+    for name, count in before.items():
+        if name.startswith("async_get_"):
+            assert hems.calls[name] == count
+    battery.assert_awaited_once()
+    assert captured_payloads[-1]["batteries"] == [{"backup_state_of_charge": 0.1}]
+    assert client._hems_payload_cache["devices"] is previous["devices"]
+    assert client._hems_payload_cache["analytics_consumption"] is previous["analytics_consumption"]
+
+
+@pytest.mark.parametrize("error", [FakeKiwiGridHEMSError("offline"), FakeKiwiGridHEMSAuthError("expired"), TimeoutError()])
+def test_targeted_battery_readback_preserves_cache_on_error(error):
+    from unittest.mock import AsyncMock
+
+    client = _client()
+    hems = client._get_hems_client("user", "password")
+    hems.async_get_battery = AsyncMock(side_effect=error)
+    previous = [{"backup_state_of_charge": 0.3}]
+    client._hems_payload_cache["batteries"] = previous
+    expected = client_module.SolarwattAuthError if isinstance(error, FakeKiwiGridHEMSAuthError) else client_module.SolarwattConnectionError
+    with pytest.raises(expected):
+        asyncio.run(client.async_get_hems_battery_items(username="user", password="password"))
+    assert client._hems_payload_cache["batteries"] is previous
+    hems.async_get_battery.assert_awaited_once()
