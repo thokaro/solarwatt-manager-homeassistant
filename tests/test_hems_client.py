@@ -1826,6 +1826,47 @@ def test_config_update_only_patches_config_and_never_schedules():
     assert calls == [("PATCH", "/device/device%2Fid/optimization/config", config)]
 
 
+def test_schedule_get_and_put_use_device_schedule_endpoint():
+    payload = {"monday": []}
+    calls = []
+
+    class FakeClient(KiwiGridHEMSClient):
+        async def _async_get_json(self, path, **kwargs):
+            calls.append(("GET", path, kwargs))
+            return payload
+
+        async def _async_send_json(self, method, path, *, payload=None, where):
+            calls.append((method, path, payload, where))
+
+    client = FakeClient(session=None)
+    assert asyncio.run(client.async_get_device_schedule("device/id")) is payload
+    asyncio.run(client.async_set_device_schedule("device/id", payload))
+
+    assert calls == [
+        (
+            "GET",
+            "/device/device%2Fid/schedule",
+            {"where": "GET /v13/device/{id}/schedule", "not_found_is_empty": True},
+        ),
+        (
+            "PUT",
+            "/device/device%2Fid/schedule",
+            payload,
+            "PUT /v13/device/{id}/schedule",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("method", ["get", "set"])
+def test_schedule_endpoint_rejects_missing_device_id(method):
+    client = KiwiGridHEMSClient(session=None)
+    with pytest.raises(hems_client.KiwiGridHEMSProtocolError, match="device id is missing"):
+        if method == "get":
+            asyncio.run(client.async_get_device_schedule(" "))
+        else:
+            asyncio.run(client.async_set_device_schedule(" ", {}))
+
+
 
 @pytest.mark.parametrize("mode", ["PV_EXCESS", "DEPARTURE_TIME"])
 def test_reset_uses_device_defaults_and_preserves_active_mode(mode):

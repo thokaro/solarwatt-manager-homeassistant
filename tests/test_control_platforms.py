@@ -40,6 +40,11 @@ def platforms():
             "homeassistant.components.time", TimeEntity=type("TimeEntity", (), {}),
             TimeEntityDescription=SimpleNamespace,
         ),
+        "homeassistant.components.text": make_module(
+            "homeassistant.components.text",
+            TextEntity=type("TextEntity", (), {}),
+            TextMode=SimpleNamespace(TEXT="text"),
+        ),
         "homeassistant.components.button": make_module("homeassistant.components.button", ButtonEntity=type("ButtonEntity", (), {})),
         "homeassistant.helpers.entity": make_module("homeassistant.helpers.entity", EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic", CONFIG="config")),
         **make_homeassistant_stubs(),
@@ -60,7 +65,7 @@ def platforms():
         ),
     }
     loaded = {}
-    for name in ("const", "entity_helpers", "select", "switch", "button", "number", "time"):
+    for name in ("const", "entity_helpers", "select", "switch", "button", "number", "time", "text"):
         loaded[name] = load_component_module_with_stubs(name, package_name=package, stubs=stubs)
         stubs[f"{package}.{name}"] = loaded[name]
     return SimpleNamespace(**loaded)
@@ -101,6 +106,11 @@ def _setup(platform, things, options=None, entry_id="entry"):
         async_clear_hems_device_optimization_state=AsyncMock(),
         async_reset_hems_device_optimization_config=AsyncMock(),
         async_update_hems_device_optimization_config=AsyncMock(),
+        async_get_hems_device_schedule=AsyncMock(),
+        async_set_hems_device_schedule=AsyncMock(),
+        hems_schedules={},
+        hems_schedule_day_inputs={},
+        async_update_listeners=lambda: None,
     )
     entry.runtime_data = coordinator
     batches = []
@@ -336,6 +346,75 @@ def test_config_reset_button_is_distinct_and_respects_selection(platforms):
     rig.coordinator.async_clear_hems_device_optimization_state.assert_not_awaited()
     ids = platforms.entity_helpers._selected_entity_unique_ids(rig.entry, {}, {}, {"thing"}, rig.coordinator.things)
     assert button._attr_unique_id in ids
+
+
+def test_schedule_text_fields_show_and_edit_daily_notation(platforms):
+    battery = _thing("battery", kiwigridKind="battery")
+    rig = _setup(platforms.text, {"battery": battery})
+    fields = [entity for batch in rig.batches for entity in batch]
+
+    assert len(fields) == 7
+    monday = next(entity for entity in fields if entity._day == "monday")
+    assert monday._attr_unique_id == "entry_thing_battery_schedule_monday"
+    assert monday.native_value == ""
+
+    rig.coordinator.hems_schedules["12345678-1234-1234-1234-123456789abc"] = {
+        "monday": [
+            {
+                "start": "09:00",
+                "end": "10:00",
+                "mode": "BATTERY_CHARGE",
+                "isUserSchedule": True,
+            }
+        ]
+    }
+    assert monday.native_value == "on09:00-10:00"
+    asyncio.run(monday.async_set_value("On09-10"))
+    assert monday.native_value == "On09-10"
+    assert len(rig.coordinator.hems_schedule_day_inputs[
+        "12345678-1234-1234-1234-123456789abc"
+    ]) == 7
+
+    with pytest.raises(RuntimeError, match="must contain on or off"):
+        asyncio.run(monday.async_set_value("09-10"))
+
+
+def test_schedule_buttons_fetch_and_save_schedule(platforms):
+    battery = _thing("battery", kiwigridKind="battery")
+    rig = _setup(platforms.button, {"battery": battery})
+    entities = [entity for batch in rig.batches for entity in batch]
+    refresh = next(entity for entity in entities if isinstance(
+        entity, platforms.button.SOLARWATTScheduleRefreshButton,
+    ))
+    save = next(entity for entity in entities if isinstance(
+        entity, platforms.button.SOLARWATTScheduleSetButton,
+    ))
+
+    asyncio.run(refresh.async_press())
+    rig.coordinator.async_get_hems_device_schedule.assert_awaited_once_with(
+        "12345678-1234-1234-1234-123456789abc",
+    )
+    rig.coordinator.hems_schedules["12345678-1234-1234-1234-123456789abc"] = {}
+    rig.coordinator.hems_schedule_day_inputs["12345678-1234-1234-1234-123456789abc"] = {
+        day: "" for day in platforms.text.WEEKDAYS
+    }
+    rig.coordinator.hems_schedule_day_inputs[
+        "12345678-1234-1234-1234-123456789abc"
+    ]["monday"] = "on09-10"
+
+    asyncio.run(save.async_press())
+    rig.coordinator.async_set_hems_device_schedule.assert_awaited_once_with(
+        "12345678-1234-1234-1234-123456789abc",
+        {
+            "monday": [{
+                "start": "09:00",
+                "end": "10:00",
+                "mode": "BATTERY_CHARGE",
+                "isUserSchedule": True,
+            }],
+            **{day: [] for day in platforms.text.WEEKDAYS[1:]},
+        },
+    )
 
 
 def test_tariff_mode_without_switching(platforms):

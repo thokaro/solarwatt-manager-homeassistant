@@ -886,3 +886,40 @@ def test_recent_normal_battery_poll_is_reused_by_fast_readback(monkeypatch):
     asyncio.run(coordinator._async_readback_backup_reserves())
     client.async_get_hems_battery_items.assert_not_awaited()
     assert coordinator._cancel_backup_poll is not None
+
+
+def test_schedule_fetch_and_update_are_read_back(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    coordinator, _, client = _coordinator()
+    original = {
+        "monday": [
+            {
+                "start": "09:00",
+                "end": "10:00",
+                "mode": "BATTERY_CHARGE",
+                "isUserSchedule": True,
+            }
+        ]
+    }
+    client.async_get_hems_device_schedule = AsyncMock(return_value=original)
+    client.async_set_hems_device_schedule = AsyncMock()
+
+    async def no_wait(_delay):
+        return None
+
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", no_wait)
+    assert asyncio.run(coordinator.async_get_hems_device_schedule("battery-id")) == original
+    assert coordinator.hems_schedule_day_inputs["battery-id"]["monday"] == "on09:00-10:00"
+
+    edited = {"monday": [], "tuesday": []}
+    result = asyncio.run(coordinator.async_set_hems_device_schedule("battery-id", edited))
+
+    client.async_set_hems_device_schedule.assert_awaited_once_with(
+        "battery-id", edited, username="cloud-user", password="cloud-password",
+    )
+    assert client.async_get_hems_device_schedule.await_count == 2
+    assert result == {"readback_matches": False}
+    assert coordinator.hems_schedules["battery-id"] == original
+    assert "battery-id" not in coordinator.hems_schedule_day_inputs
+    assert coordinator.hems_schedule_put_results["battery-id"] == result

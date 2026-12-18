@@ -674,7 +674,22 @@
       },
       "diagnostics_refresh": {
         "name": "Update data"
+      },
+      "schedule_refresh": {
+        "name": "Fetch battery schedule"
+      },
+      "schedule_set": {
+        "name": "Save battery schedule"
       }
+    },
+    "text": {
+      "schedule_monday": {"name": "Monday schedule"},
+      "schedule_tuesday": {"name": "Tuesday schedule"},
+      "schedule_wednesday": {"name": "Wednesday schedule"},
+      "schedule_thursday": {"name": "Thursday schedule"},
+      "schedule_friday": {"name": "Friday schedule"},
+      "schedule_saturday": {"name": "Saturday schedule"},
+      "schedule_sunday": {"name": "Sunday schedule"}
     },
     "switch": {
       "hems_optimization_switch": {

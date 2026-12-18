@@ -77,6 +77,18 @@ def build_thing_config_reset_unique_id(entry_id: str, thing_uid: str) -> str:
     return f"{build_thing_sensor_unique_id(entry_id, thing_uid)}_optimization_config_reset"
 
 
+def build_thing_schedule_day_unique_id(entry_id: str, thing_uid: str, day: str) -> str:
+    return f"{build_thing_sensor_unique_id(entry_id, thing_uid)}_schedule_{day}"
+
+
+def build_thing_schedule_refresh_unique_id(entry_id: str, thing_uid: str) -> str:
+    return f"{build_thing_sensor_unique_id(entry_id, thing_uid)}_schedule_refresh"
+
+
+def build_thing_schedule_set_unique_id(entry_id: str, thing_uid: str) -> str:
+    return f"{build_thing_sensor_unique_id(entry_id, thing_uid)}_schedule_set"
+
+
 def is_hems_battery_thing(thing: Mapping[str, Any]) -> bool:
     """Return True for a KiwiGrid HEMS battery thing."""
     properties = thing.get("properties")
@@ -277,6 +289,16 @@ def _selected_entity_unique_ids(
                 expected_unique_ids.add(
                     build_thing_backup_state_of_charge_unique_id(entry.entry_id, thing_uid)
                 )
+                expected_unique_ids.update(
+                    build_thing_schedule_day_unique_id(entry.entry_id, thing_uid, day)
+                    for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+                )
+                expected_unique_ids.update(
+                    {
+                        build_thing_schedule_refresh_unique_id(entry.entry_id, thing_uid),
+                        build_thing_schedule_set_unique_id(entry.entry_id, thing_uid),
+                    }
+                )
             if has_optimization_defaults(thing):
                 expected_unique_ids.add(build_thing_config_reset_unique_id(entry.entry_id, thing_uid))
             for field in OPTIMIZATION_CONFIG_FIELDS:
@@ -337,7 +359,7 @@ def _apply_expected_entity_selection(
 ) -> None:
     """Enable expected entities and disable managed entities outside the selection."""
     ent_reg, entries = _managed_registry_entries(
-        hass, entry, domains={"sensor", "button", "select", "switch", "number", "time"}
+        hass, entry, domains={"sensor", "button", "select", "switch", "number", "time", "text"}
     )
     managed_prefix = f"{entry.entry_id}_"
     for registry_entry in entries:
