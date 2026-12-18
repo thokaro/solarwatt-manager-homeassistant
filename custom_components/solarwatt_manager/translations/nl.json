@@ -674,7 +674,22 @@
       },
       "diagnostics_refresh": {
         "name": "Gegevens bijwerken"
+      },
+      "schedule_refresh": {
+        "name": "Batterijschema ophalen"
+      },
+      "schedule_set": {
+        "name": "Batterijschema opslaan"
       }
+    },
+    "text": {
+      "schedule_monday": {"name": "Schema maandag"},
+      "schedule_tuesday": {"name": "Schema dinsdag"},
+      "schedule_wednesday": {"name": "Schema woensdag"},
+      "schedule_thursday": {"name": "Schema donderdag"},
+      "schedule_friday": {"name": "Schema vrijdag"},
+      "schedule_saturday": {"name": "Schema zaterdag"},
+      "schedule_sunday": {"name": "Schema zondag"}
     },
     "switch": {
       "hems_optimization_switch": {

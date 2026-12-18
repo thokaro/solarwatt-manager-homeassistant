@@ -674,7 +674,22 @@
       },
       "diagnostics_refresh": {
         "name": "Daten aktualisieren"
+      },
+      "schedule_refresh": {
+        "name": "Speicherzeitplan abrufen"
+      },
+      "schedule_set": {
+        "name": "Speicherzeitplan speichern"
       }
+    },
+    "text": {
+      "schedule_monday": {"name": "Zeitplan Montag"},
+      "schedule_tuesday": {"name": "Zeitplan Dienstag"},
+      "schedule_wednesday": {"name": "Zeitplan Mittwoch"},
+      "schedule_thursday": {"name": "Zeitplan Donnerstag"},
+      "schedule_friday": {"name": "Zeitplan Freitag"},
+      "schedule_saturday": {"name": "Zeitplan Samstag"},
+      "schedule_sunday": {"name": "Zeitplan Sonntag"}
     },
     "switch": {
       "hems_optimization_switch": {

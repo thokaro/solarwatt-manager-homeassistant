@@ -123,7 +123,7 @@ Wähle am Gerät zuerst **Dynamischer Tarif** und ändere danach die gewünschte
 
 Beispiel: Wähle an einer unterstützten Wallbox **Dynamischer Tarif** und setze **Ladeenergie im Tarifmodus** von `12` auf `9` kWh. Die Integration liest vor dem Schreiben die aktuelle Konfiguration und erhält die übrigen Einstellungen. **Optimierungseinstellungen zurücksetzen** stellt die vom Gerät gemeldeten Standardwerte für den aktiven Modus wieder her; der Modus bleibt erhalten. Im Tarifmodus werden keine Abfahrtswerte mitgesendet.
 
-Nach dem Update die Integration neu laden. Vorhandene Entity-IDs und Unique IDs bleiben erhalten. Bestehende Zeitpläne werden nicht geändert; ihre Bearbeitung ist nicht Bestandteil dieser Erweiterung. Die neuen Werte verwenden die vorhandene Geräteabfrage und verursachen keine zusätzlichen regelmäßigen API-Aufrufe.
+Nach dem Update die Integration neu laden. Vorhandene Entity-IDs und Unique IDs bleiben erhalten. Die Zeitplanfelder werden am ausgewählten Batterie-Gerät angelegt und verursachen keine zusätzlichen regelmäßigen API-Aufrufe.
 
 ### Batterie und Notstrom
 
@@ -138,6 +138,12 @@ Wenn das Portal die Felder liefert, erscheinen auf dem Batteriegerät unter ande
 | Mode | Vom Portal gemeldeter Betriebsmodus |
 
 Die Backup-Flags sind normale Textsensoren, keine Binärsensoren. Sie folgen dem HEMS-Geräteintervall. Bei einem Verbindungsfehler können zwischengespeicherte Werte stehen bleiben und bestätigen dann keinen aktuellen Notstromzustand.
+
+### Batteriezeitplan bearbeiten
+
+Über **Speicherzeitplan abrufen** werden die sieben Tagesfelder vom Portal geladen. Jeder Eintrag verwendet `on` für Laden und `off` für Halten des aktuellen Ladezustands. Zeiträume werden als `on09-10` oder `off18:30-22` eingegeben; mehrere Zeiträume eines Tages trennst du mit Semikolon, zum Beispiel `on09-10;off18:30-22`. Stunden und Minuten werden beim Anzeigen ergänzt.
+
+Nach der Bearbeitung über **Speicherzeitplan speichern** übertragen. Die Integration liest den Zeitplan danach erneut aus dem Portal, um das Ergebnis zu prüfen. Die Zeiträume eines Tages müssen geordnet sein und dürfen sich nicht überschneiden.
 
 Beispiel für den YAML-Editor einer Automation; ersetze die Entity-ID durch deinen Sensor:
 

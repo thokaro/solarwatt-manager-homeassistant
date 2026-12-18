@@ -414,6 +414,7 @@ class KiwiGridHEMSClient:
         *,
         where: str,
         timeout: int | None = None,
+        not_found_is_empty: bool = False,
     ) -> Any:
         await self._async_ensure_access_token()
 
@@ -440,6 +441,8 @@ class KiwiGridHEMSClient:
                         )
 
                     if resp.status == 404:
+                        if not_found_is_empty:
+                            return {}
                         raise KiwiGridHEMSProtocolError(
                             f"HEMS endpoint not found while requesting {where}"
                         )
@@ -564,6 +567,33 @@ class KiwiGridHEMSClient:
         return await self._async_get_list_endpoint(
             ENDPOINT_DEVICE_OPTIMIZATION,
             where="GET /v13/device/optimization",
+        )
+
+    async def async_get_device_schedule(self, device_id: str) -> Any:
+        """Fetch one KiwiGrid HEMS device schedule."""
+        safe_device_id = quote(str(device_id or "").strip(), safe="")
+        if not safe_device_id:
+            raise KiwiGridHEMSProtocolError("KiwiGrid HEMS device id is missing")
+        return await self._async_get_json(
+            f"/device/{safe_device_id}/schedule",
+            where="GET /v13/device/{id}/schedule",
+            not_found_is_empty=True,
+        )
+
+    async def async_set_device_schedule(
+        self, device_id: str, schedule: dict[str, Any],
+    ) -> None:
+        """Replace one KiwiGrid HEMS device schedule."""
+        safe_device_id = quote(str(device_id or "").strip(), safe="")
+        if not safe_device_id:
+            raise KiwiGridHEMSProtocolError("KiwiGrid HEMS device id is missing")
+        if not isinstance(schedule, dict):
+            raise KiwiGridHEMSProtocolError("Schedule must be a JSON object")
+        await self._async_send_json(
+            "PUT",
+            f"/device/{safe_device_id}/schedule",
+            payload=schedule,
+            where="PUT /v13/device/{id}/schedule",
         )
 
     # /v13/pv-plant --------------------------------------------------------

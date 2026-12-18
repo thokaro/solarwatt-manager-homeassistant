@@ -38,6 +38,7 @@ from .entity_helpers import (
     update_manager_device_info,
 )
 from .hems_api import item_names_to_thing_uids
+from .schedule_fields import schedule_to_day_inputs
 from .state_parser import SOLARWATTItem, parse_state
 from .thing_matching import (
     merge_thing_records as _merge_thing_records,
@@ -52,6 +53,9 @@ if TYPE_CHECKING:
 class PendingBackupReserve:
     value: float
     cancel_timeout: Callable[[], None] | None = None
+
+
+SCHEDULE_READBACK_DELAY = 10
 
 
 class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
@@ -77,6 +81,9 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         self.local_last_error: str | None = None
         self._hems_items_cache: list[dict[str, Any]] = []
         self._hems_energy_flow_cache: list[dict[str, Any]] = []
+        self.hems_schedules: dict[str, Any] = {}
+        self.hems_schedule_day_inputs: dict[str, dict[str, str]] = {}
+        self.hems_schedule_put_results: dict[str, dict[str, Any]] = {}
         self._hems_items_error: SolarwattError | None = None
         self._hems_energy_flow_error: SolarwattError | None = None
         self._hems_battery_last_attempt: float | None = None
@@ -710,6 +717,44 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         ):
             self.async_update_listeners()
         await self.async_request_refresh()
+
+    async def async_get_hems_device_schedule(self, device_id: str) -> Any:
+        """Fetch and publish the current schedule for a KiwiGrid device."""
+        enabled, username, password = self._hems_credentials()
+        if not enabled or not (username and password):
+            raise SolarwattError("KiwiGrid HEMS is not configured")
+        schedule = await self.client.async_get_hems_device_schedule(
+            device_id,
+            username=username,
+            password=password,
+        )
+        self.hems_schedules[device_id] = schedule
+        self.hems_schedule_day_inputs[device_id] = schedule_to_day_inputs(schedule)
+        self.async_update_listeners()
+        return schedule
+
+    async def async_set_hems_device_schedule(
+        self,
+        device_id: str,
+        schedule: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Replace a device schedule and verify it by reading it back."""
+        enabled, username, password = self._hems_credentials()
+        if not enabled or not (username and password):
+            raise SolarwattError("KiwiGrid HEMS is not configured")
+        await self.client.async_set_hems_device_schedule(
+            device_id,
+            schedule,
+            username=username,
+            password=password,
+        )
+        await asyncio.sleep(SCHEDULE_READBACK_DELAY)
+        verified_schedule = await self.async_get_hems_device_schedule(device_id)
+        result = {"readback_matches": verified_schedule == schedule}
+        self.hems_schedule_put_results[device_id] = result
+        self.hems_schedule_day_inputs.pop(device_id, None)
+        self.async_update_listeners()
+        return result
 
     async def async_refresh_gateway_info(self, *, force: bool = True) -> None:
         """Refresh optional gateway metadata without affecting energy availability."""

@@ -674,7 +674,22 @@
       },
       "diagnostics_refresh": {
         "name": "Mettre à jour les données"
+      },
+      "schedule_refresh": {
+        "name": "Récupérer le programme de la batterie"
+      },
+      "schedule_set": {
+        "name": "Enregistrer le programme de la batterie"
       }
+    },
+    "text": {
+      "schedule_monday": {"name": "Programme du lundi"},
+      "schedule_tuesday": {"name": "Programme du mardi"},
+      "schedule_wednesday": {"name": "Programme du mercredi"},
+      "schedule_thursday": {"name": "Programme du jeudi"},
+      "schedule_friday": {"name": "Programme du vendredi"},
+      "schedule_saturday": {"name": "Programme du samedi"},
+      "schedule_sunday": {"name": "Programme du dimanche"}
     },
     "switch": {
       "hems_optimization_switch": {

@@ -674,7 +674,22 @@
       },
       "diagnostics_refresh": {
         "name": "Aggiorna dati"
+      },
+      "schedule_refresh": {
+        "name": "Carica programma batteria"
+      },
+      "schedule_set": {
+        "name": "Salva programma batteria"
       }
+    },
+    "text": {
+      "schedule_monday": {"name": "Programma lunedì"},
+      "schedule_tuesday": {"name": "Programma martedì"},
+      "schedule_wednesday": {"name": "Programma mercoledì"},
+      "schedule_thursday": {"name": "Programma giovedì"},
+      "schedule_friday": {"name": "Programma venerdì"},
+      "schedule_saturday": {"name": "Programma sabato"},
+      "schedule_sunday": {"name": "Programma domenica"}
     },
     "switch": {
       "hems_optimization_switch": {
