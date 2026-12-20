@@ -1,9 +1,11 @@
 """Exercise the schedule boundary without contacting the portal."""
 
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 
 from .module_loader import load_component_module
 from .test_coordinator import _coordinator, coordinator_module
@@ -12,6 +14,19 @@ schedule = load_component_module("schedule")
 ON = {"start": "02:00", "end": "03:00", "mode": "ON"}
 USER = {**ON, "isUserSchedule": True}
 HOLD = {**ON, "mode": "BATTERY_HOLD_CURRENT_SOC"}
+
+
+def test_schedule_actions_select_one_manager_device():
+    path = Path(__file__).parents[1] / "custom_components" / "solarwatt_manager" / "services.yaml"
+    actions = yaml.safe_load(path.read_text())
+    for name in ("get_schedule", "set_schedule", "set_schedule_text"):
+        action = actions[name]
+        assert "target" not in action
+        field = action["fields"]["device_id"]
+        assert field["required"] is True
+        selector = field["selector"]["device"]
+        assert selector["filter"]["integration"] == "solarwatt_manager"
+        assert not selector.get("multiple")
 
 
 @pytest.mark.parametrize("profile", ["plug", "wallbox"])

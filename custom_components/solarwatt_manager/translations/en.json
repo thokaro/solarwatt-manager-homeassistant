@@ -747,12 +747,16 @@
     },
     "get_schedule": {
       "name": "Read schedule",
-      "description": "Read one device’s weekly schedule from the SOLARWATT portal."
+      "description": "Read one device’s weekly schedule from the SOLARWATT portal.",
+      "fields": {
+        "device_id": {"name": "Device"}
+      }
     },
     "set_schedule_text": {
       "name": "Send schedule as text",
       "description": "Replace all slots on the specified days in the portal. Other days stay unchanged.",
       "fields": {
+        "device_id": {"name": "Device"},
         "schedule": {
           "name": "Weekly schedule",
           "description": "One slot per line. For batteries use “Mon-Fri 02:00-05:00 charge” or “Sat,Sun 17:00-20:00 hold”. For plugs and wallboxes use “Mon-Fri 18:00-22:00”. “Sun clear” removes all Sunday slots."
@@ -771,6 +775,7 @@
       "name": "Save schedule",
       "description": "Replace changed days and verify the weekly schedule in the portal.",
       "fields": {
+        "device_id": {"name": "Device"},
         "revision": {"name": "Loaded revision"},
         "changes": {"name": "Changed weekdays"}
       }

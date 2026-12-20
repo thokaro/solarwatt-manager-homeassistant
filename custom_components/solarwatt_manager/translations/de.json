@@ -747,12 +747,16 @@
     },
     "get_schedule": {
       "name": "Zeitplan laden",
-      "description": "Lädt den Wochenplan eines Geräts aus dem SOLARWATT Portal."
+      "description": "Lädt den Wochenplan eines Geräts aus dem SOLARWATT Portal.",
+      "fields": {
+        "device_id": {"name": "Gerät"}
+      }
     },
     "set_schedule_text": {
       "name": "Zeitplan als Text senden",
       "description": "Ersetzt die Zeitfenster der angegebenen Tage im Portal. Alle übrigen Tage bleiben unverändert.",
       "fields": {
+        "device_id": {"name": "Gerät"},
         "schedule": {
           "name": "Wochenplan",
           "description": "Ein Zeitfenster pro Zeile. Batterie z. B. „Mo–Fr 02:00–05:00 Laden“ oder „Sa, So 17:00–20:00 Halten“. Für Plug und Wallbox genügt „Mo–Fr 18:00–22:00“. „So löschen“ entfernt die Sonntagszeiten."
@@ -771,6 +775,7 @@
       "name": "Zeitplan speichern",
       "description": "Ersetzt die geänderten Tage und prüft anschließend den Wochenplan im Portal.",
       "fields": {
+        "device_id": {"name": "Gerät"},
         "revision": {"name": "Geladener Stand"},
         "changes": {"name": "Geänderte Wochentage"}
       }

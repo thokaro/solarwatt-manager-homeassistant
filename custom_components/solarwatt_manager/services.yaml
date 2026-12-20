@@ -1,15 +1,22 @@
 list_schedule_devices: {}
 
 get_schedule:
-  target:
-    device:
-      integration: solarwatt_manager
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: solarwatt_manager
 
 set_schedule:
-  target:
-    device:
-      integration: solarwatt_manager
   fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: solarwatt_manager
     revision:
       required: true
       selector:
@@ -20,10 +27,13 @@ set_schedule:
         object:
 
 set_schedule_text:
-  target:
-    device:
-      integration: solarwatt_manager
   fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: solarwatt_manager
     schedule:
       required: true
       example: |-

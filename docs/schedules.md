@@ -8,9 +8,8 @@ Use `solarwatt_manager.set_schedule_text` with a single HA device. This example 
 
 ```yaml
 action: solarwatt_manager.set_schedule_text
-target:
-  device_id: "<HA battery device ID>"
 data:
+  device_id: "<HA battery device ID>"
   preview: true
   schedule: |-
     Mon-Fri 02:00-05:00 charge
@@ -30,13 +29,12 @@ Read the full week before editing. The following two steps belong to the same Ho
 ```yaml
 sequence:
   - action: solarwatt_manager.get_schedule
-    target:
+    data:
       device_id: "<HA battery device ID>"
     response_variable: schedule
   - action: solarwatt_manager.set_schedule
-    target:
-      device_id: "<HA battery device ID>"
     data:
+      device_id: "<HA battery device ID>"
       revision: "{{ schedule.revision }}"
       changes:
         monday:

@@ -15,6 +15,7 @@ test = [
     "aiohttp>=3.9",
     "mypy>=1.15",
     "pytest>=8.0",
+    "PyYAML>=6.0",
     "ruff>=0.11",
     "voluptuous>=0.15",
 ]

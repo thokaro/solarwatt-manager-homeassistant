@@ -747,12 +747,16 @@
     },
     "get_schedule": {
       "name": "Tijdschema laden",
-      "description": "Leest het weekschema van één apparaat uit het SOLARWATT-portaal."
+      "description": "Leest het weekschema van één apparaat uit het SOLARWATT-portaal.",
+      "fields": {
+        "device_id": {"name": "Apparaat"}
+      }
     },
     "set_schedule_text": {
       "name": "Schema als tekst verzenden",
       "description": "Vervangt de tijdvakken van de opgegeven dagen in het portaal. De overige dagen blijven gelijk.",
       "fields": {
+        "device_id": {"name": "Apparaat"},
         "schedule": {
           "name": "Weekschema",
           "description": "Eén tijdvak per regel. Gebruik voor batterijen “Mon-Fri 02:00-05:00 charge” of “Sat,Sun 17:00-20:00 hold”. Gebruik voor stekkers en laadpunten “Mon-Fri 18:00-22:00”. “Sun clear” wist alle tijdvakken op zondag."
@@ -771,6 +775,7 @@
       "name": "Tijdschema opslaan",
       "description": "Vervangt de gewijzigde dagen en controleert het weekschema in het portaal.",
       "fields": {
+        "device_id": {"name": "Apparaat"},
         "revision": {"name": "Geladen versie"},
         "changes": {"name": "Gewijzigde weekdagen"}
       }

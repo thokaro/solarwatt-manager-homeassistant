@@ -747,12 +747,16 @@
     },
     "get_schedule": {
       "name": "Leggi programma",
-      "description": "Legge il programma settimanale di un dispositivo dal portale SOLARWATT."
+      "description": "Legge il programma settimanale di un dispositivo dal portale SOLARWATT.",
+      "fields": {
+        "device_id": {"name": "Dispositivo"}
+      }
     },
     "set_schedule_text": {
       "name": "Invia programma come testo",
       "description": "Sostituisce le fasce orarie dei giorni indicati nel portale. Gli altri giorni restano invariati.",
       "fields": {
+        "device_id": {"name": "Dispositivo"},
         "schedule": {
           "name": "Programma settimanale",
           "description": "Una fascia per riga. Per la batteria usa “Mon-Fri 02:00-05:00 charge” o “Sat,Sun 17:00-20:00 hold”. Per prese e wallbox usa “Mon-Fri 18:00-22:00”. “Sun clear” cancella le fasce della domenica."
@@ -771,6 +775,7 @@
       "name": "Salva programma",
       "description": "Sostituisce i giorni modificati e verifica il programma sul portale.",
       "fields": {
+        "device_id": {"name": "Dispositivo"},
         "revision": {"name": "Versione caricata"},
         "changes": {"name": "Giorni modificati"}
       }

@@ -747,12 +747,16 @@
     },
     "get_schedule": {
       "name": "Lire le programme",
-      "description": "Lit le programme hebdomadaire d’un appareil dans le portail SOLARWATT."
+      "description": "Lit le programme hebdomadaire d’un appareil dans le portail SOLARWATT.",
+      "fields": {
+        "device_id": {"name": "Appareil"}
+      }
     },
     "set_schedule_text": {
       "name": "Envoyer un programme sous forme de texte",
       "description": "Remplace les créneaux des jours indiqués dans le portail. Les autres jours restent inchangés.",
       "fields": {
+        "device_id": {"name": "Appareil"},
         "schedule": {
           "name": "Programme hebdomadaire",
           "description": "Un créneau par ligne. Pour la batterie, utilisez « Mon-Fri 02:00-05:00 charge » ou « Sat,Sun 17:00-20:00 hold ». Pour une prise ou une borne, utilisez « Mon-Fri 18:00-22:00 ». « Sun clear » efface le dimanche."
@@ -771,6 +775,7 @@
       "name": "Enregistrer le programme",
       "description": "Remplace les jours modifiés et vérifie le programme sur le portail.",
       "fields": {
+        "device_id": {"name": "Appareil"},
         "revision": {"name": "Version chargée"},
         "changes": {"name": "Jours modifiés"}
       }
