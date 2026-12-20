@@ -10,6 +10,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.const import MAX_LENGTH_STATE_STATE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -34,8 +35,11 @@ from .const import (
 from .entity_helpers import (
     build_item_sensor_unique_id,
     build_stats_total_sensor_unique_id,
+    build_thing_schedule_unique_id,
     build_thing_sensor_unique_id,
     collect_new_thing_entities,
+    get_schedule_profile,
+    setup_hems_control_entities,
     is_stats_total_source_item_name,
     iter_item_sensor_names,
 )
@@ -120,6 +124,15 @@ async def async_setup_entry(
 
     _async_discover_new_entities()
     entry.async_on_unload(coordinator.register_discovery_callback(_async_discover_new_entities))
+    setup_hems_control_entities(
+        entry, async_add_entities, lambda thing: get_schedule_profile(thing) is not None,
+        lambda uid, thing, portal_id, selected: SOLARWATTScheduleSensor(
+            coordinator, uid, thing, portal_id, selected, language,
+            translated[f"{prefix}schedule_text.state.empty"],
+            translated[f"{prefix}schedule_text.state.long"],
+            translated[f"{prefix}schedule_text.state.unreadable"],
+        ),
+    )
 
 
 def _collect_new_entities(
@@ -583,6 +596,71 @@ class SOLARWATTStatsTotalSensor(CoordinatorEntity, SensorEntity):
             "source_item": self._item_name,
             "offset": self.offset,
         }
+
+
+class SOLARWATTScheduleSensor(CoordinatorEntity, SensorEntity):
+    """Show the portal week on the existing device, including long schedules."""
+
+    _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({
+        "schedule", "measurement", "last_mismatch_seconds", "last_read_error_seconds",
+        "first_partial_seconds", "update_seconds", "clear_seconds",
+    })
+    entity_description = SensorEntityDescription(
+        key="schedule_text", translation_key="schedule_text",
+        entity_category=EntityCategory.DIAGNOSTIC, icon="mdi:calendar-clock",
+    )
+
+    def __init__(
+        self, coordinator, uid: str, thing: dict[str, Any], portal_id: str,
+        selected: set[str] | None, language: str, empty: str, long_plan: str, unreadable: str,
+    ) -> None:
+        super().__init__(coordinator)
+        entry = coordinator.entry
+        self._attr_unique_id = build_thing_schedule_unique_id(entry.entry_id, uid)
+        self._attr_device_info = build_thing_device_info(
+            coordinator.hass, get_device_registry_anchor(entry), thing, coordinator.things,
+            selected, str(coordinator.client.host or ""), config_entry_id=entry.entry_id,
+        )
+        self._portal_id = portal_id
+        self._profile = get_schedule_profile(thing)
+        self._language = language
+        self._empty = empty
+        self._long_plan = long_plan
+        self._unreadable = unreadable
+        self._attr_native_value: str | None = None
+        self._attr_extra_state_attributes: dict[str, str | float] = {}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self.registry_entry and self.registry_entry.device_id and self._profile:
+            self.async_on_remove(self.coordinator.async_track_schedule(
+                self._portal_id, self._profile, self.registry_entry.device_id,
+                self._language, self._update_schedule,
+            ))
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._attr_native_value is not None
+
+    @callback
+    def _update_schedule(self, text: str | None) -> None:
+        value = text
+        if text == "":
+            value = self._empty
+        elif text and len(text) > MAX_LENGTH_STATE_STATE:
+            value = self._long_plan
+        attributes = self.coordinator.schedule_timing(self._portal_id)
+        if text is None and attributes.get("measurement") in (
+            "clearing", "partial", "updating", "failed", "timeout",
+        ):
+            value = self._unreadable
+        if text:
+            attributes["schedule"] = text
+        if value != self._attr_native_value or attributes != self._attr_extra_state_attributes:
+            self._attr_native_value = value
+            self._attr_extra_state_attributes = attributes
+            self.async_write_ha_state()
 
 
 class SOLARWATTGatewayVersionSensor(CoordinatorEntity, SensorEntity):

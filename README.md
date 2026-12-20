@@ -28,6 +28,7 @@ Note for users with **SOLARWATT Vision** components: [nathanmarlor/foxess_modbus
 * KiwiGrid HEMS controls for supported devices:
   * `select` entity for optimization mode (`Not optimized`, `PV optimized`, `Departure time`, `Dynamic tariff`)
   * `switch` entity for supported plug/EV station switching
+* [Portal schedules](#portal-schedules) for batteries, wallboxes and smart plugs, with a read-only diagnostic sensor, actions and a separate dashboard card
 * Energy Dashboard ready (correct `device_class` & `state_class`)
 * Separate polling intervals for local values, cloud Flow, devices, and statistics; HEMS devices default to 30 seconds
 * Configurable user profile cache, defaulting to one hour
@@ -570,6 +571,36 @@ For devices that expose supported optimization metadata in the SOLARWATT Manager
 The switch keeps the requested state locally for a short time after sending the command so the Home Assistant UI does not immediately jump back when the HEMS endpoint still returns the old state for a moment.
 
 ---
+
+## Portal schedules
+
+With portal access configured, select the battery, wallbox or smart plug in the Manager options. Schedule actions are available from **SOLARWATT Manager 2026.12.1**. The optional [SOLARWATT Schedule Card](https://github.com/thokaro/solarwatt-schedule-card) has its own version and installation.
+
+1. In **Settings → Marketplace → Add from link**, enter `https://github.com/thokaro/solarwatt-schedule-card`. Select **Dashboard** if prompted. Install the card and reload the browser. On older Home Assistant versions, follow the [HACS instructions](https://github.com/thokaro/solarwatt-schedule-card#installation).
+2. Edit a dashboard, add a manual card and enter the following YAML.
+
+```yaml
+type: custom:solarwatt-schedule-card
+```
+
+3. Choose a device and check the week before saving. Add `demo: true` to try the editor with browser-only sample data. **Saving in portal mode can affect a real device.**
+
+<img src="docs/schedule-en.png" width="520" alt="Weekly overview of battery charging and hold windows in the browser demo">
+
+On the device page, **Diagnostics → Schedule** shows the last week read from the portal. Open **Weekly schedule** to copy every time window. A confirmed empty week shows **No schedule**. During a battery measurement, a failed read shows **Portal schedule unavailable**.
+
+**⚠️ Check the full battery schedule after a reset.** In one test, the portal still returned the last slot after more than an hour. Previously cleared slots may also reappear. Check the portal before sending another change. [Discussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
+
+The integration counts identical time slots returned by the portal on the same day only once. Reading the schedule never writes to the portal. Conflicting overlaps still block saving.
+
+To use the integration without the card, open **Developer tools → Actions**, choose `solarwatt_manager.set_schedule_text`, select one device and enable **Preview only**. For a battery, try the following two lines.
+
+```text
+Mon–Fri 01:00–05:00 charge
+Mon–Fri 17:00–20:00 hold
+```
+
+For wallboxes and plugs, omit the mode. Only the listed days are replaced. Preview leaves the existing schedule intact. See the [action examples](docs/schedules.md#send-a-schedule-without-the-card) for automations and revision checks.
 
 ## 🔋 Energy Dashboard
 

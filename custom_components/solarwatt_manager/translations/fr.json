@@ -1,5 +1,11 @@
 {
   "exceptions": {
+    "schedule_unavailable": {"message": "Appareil indisponible ou accès refusé."},
+    "schedule_invalid": {"message": "Données du programme invalides ou non prises en charge."},
+    "schedule_text_invalid": {"message": "Programme incorrect à la ligne {line}. Vérifiez les jours, les horaires, le mode et les chevauchements."},
+    "schedule_conflict": {"message": "Le programme a changé. Rechargez-le."},
+    "schedule_unconfirmed": {"message": "Le portail n’a pas confirmé les modifications. Vérifiez le programme."},
+    "schedule_failed": {"message": "Impossible de synchroniser le programme avec le portail."},
     "invalid_backup_reserve": {"message": "La réserve de secours doit être égale à 0 ou comprise entre {min} et 100 pour cent."},
     "backup_reserve_failed": {"message": "Impossible de modifier la réserve de secours."}
   },
@@ -661,6 +667,47 @@
       "self_sufficiency_composition_pv": {
         "name": "Part photovoltaïque dans l’autonomie"
       },
+      "schedule_text": {
+        "name": "Planning",
+        "state": {
+          "empty": "Aucun planning",
+          "unreadable": "Planning du portail indisponible",
+          "long": "Voir le planning hebdomadaire"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Planning hebdomadaire"
+          },
+          "measurement": {
+            "name": "Mesure",
+            "state": {
+              "updating": "Vérification de la modification",
+              "partial": "Suppression partielle",
+              "clearing": "Vérification de la suppression",
+              "updated": "Modification visible",
+              "cleared": "Suppression visible",
+              "conflict": "Planning différent reçu",
+              "timeout": "Non confirmé après 24 heures",
+              "failed": "Échec de la lecture"
+            }
+          },
+          "first_partial_seconds": {
+            "name": "Première suppression partielle après (s)"
+          },
+          "last_read_error_seconds": {
+            "name": "Dernière erreur de lecture après (s)"
+          },
+          "last_mismatch_seconds": {
+            "name": "Dernier écart (s)"
+          },
+          "update_seconds": {
+            "name": "Modification visible après (s)"
+          },
+          "clear_seconds": {
+            "name": "Suppression visible après (s)"
+          }
+        }
+      },
       "kiwi_os_version": {
         "name": "Version kiwiOS"
       }
@@ -694,6 +741,40 @@
     }
   },
   "services": {
+    "list_schedule_devices": {
+      "name": "Lister les appareils programmables",
+      "description": "Affiche les batteries, bornes et prises sélectionnées avec leur nom dans Home Assistant."
+    },
+    "get_schedule": {
+      "name": "Lire le programme",
+      "description": "Lit le programme hebdomadaire d’un appareil dans le portail SOLARWATT."
+    },
+    "set_schedule_text": {
+      "name": "Envoyer un programme sous forme de texte",
+      "description": "Remplace les créneaux des jours indiqués dans le portail. Les autres jours restent inchangés.",
+      "fields": {
+        "schedule": {
+          "name": "Programme hebdomadaire",
+          "description": "Un créneau par ligne. Pour la batterie, utilisez « Mon-Fri 02:00-05:00 charge » ou « Sat,Sun 17:00-20:00 hold ». Pour une prise ou une borne, utilisez « Mon-Fri 18:00-22:00 ». « Sun clear » efface le dimanche."
+        },
+        "preview": {
+          "name": "Aperçu uniquement",
+          "description": "Affiche la semaine sans l’envoyer. Désactivez cette option pour enregistrer."
+        },
+        "revision": {
+          "name": "Version chargée",
+          "description": "Version facultative de l’aperçu. Annule l’envoi si le programme a changé."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Enregistrer le programme",
+      "description": "Remplace les jours modifiés et vérifie le programme sur le portail.",
+      "fields": {
+        "revision": {"name": "Version chargée"},
+        "changes": {"name": "Jours modifiés"}
+      }
+    },
     "calculate_all_stats_values": {
       "name": "Calculer toutes les valeurs totales statistiques",
       "description": "Calcule les offsets de tous les capteurs Total statistiques SOLARWATT à partir des valeurs annuelles KiwiGrid précédentes terminées.",

@@ -1056,6 +1056,68 @@ class SOLARWATTClient:
             ) + getters[7:]
         return getters
 
+    def cached_schedule_flags(self) -> dict[str, bool | None]:
+        """Only trust an explicit, unique schedule flag from a successful poll."""
+        flags: dict[str, bool | None] = {}
+        if "device_optimizations" in self._hems_endpoint_errors:
+            return flags
+        for item in self._hems_payload_cache.get("device_optimizations", []):
+            device_id = item.get("id") or item.get("uuid")
+            flag = item.get("schedule_exists")
+            if isinstance(device_id, str) and device_id:
+                flags[device_id] = flag if device_id not in flags and isinstance(flag, bool) else None
+        return flags
+
+    async def async_get_hems_device_schedule(
+        self, device_id: str, *, username: str, password: str,
+    ) -> dict[str, Any]:
+        hems = self._get_hems_client(username, password)
+        if not hems.enabled:
+            raise SolarwattAuthError("KiwiGrid HEMS credentials are missing")
+        try:
+            week = await hems.async_get_device_schedule(device_id)
+            if week is not None:
+                return week
+
+            # Never authorize a full-week replacement based on a missing resource
+            # or a cached flag that could predate an edit in the portal.
+            optimizations = await hems.async_get_device_optimizations()
+            self._hems_payload_cache["device_optimizations"] = optimizations
+            flags = [
+                item.get("schedule_exists") for item in optimizations
+                if (item.get("id") or item.get("uuid")) == device_id
+            ]
+            if len(flags) == 1 and flags[0] is False:
+                return {}
+            self._log.warning(
+                "HEMS schedule returned HTTP 204/404 without confirmation of an empty week"
+            )
+            raise SolarwattProtocolError("HEMS schedule status is ambiguous")
+        except KiwiGridHEMSAuthError as err:
+            self._log.warning("HEMS schedule read failed during authentication")
+            raise SolarwattAuthError("HEMS authentication failed") from err
+        except KiwiGridHEMSError as err:
+            cause = err.__cause__
+            if isinstance(cause, ClientResponseError):
+                self._log.warning("HEMS schedule read failed with HTTP %s", cause.status)
+            else:
+                self._log.warning("HEMS schedule read failed (%s)", type(err).__name__)
+            raise SolarwattConnectionError("HEMS schedule read failed") from err
+
+    async def async_set_hems_device_schedule(
+        self, device_id: str, week: dict[str, Any], *, username: str, password: str,
+    ) -> None:
+        hems = self._get_hems_client(username, password)
+        if not hems.enabled:
+            raise SolarwattAuthError("KiwiGrid HEMS credentials are missing")
+        try:
+            async with self._hems_config_lock:
+                await hems.async_set_device_schedule(device_id, week)
+        except KiwiGridHEMSAuthError as err:
+            raise SolarwattAuthError("HEMS authentication failed") from err
+        except KiwiGridHEMSError as err:
+            raise SolarwattConnectionError("HEMS schedule update failed") from err
+
     async def async_set_hems_device_optimization_mode(
         self,
         device_id: str,

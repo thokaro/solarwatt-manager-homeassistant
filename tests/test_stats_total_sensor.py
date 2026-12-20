@@ -44,7 +44,7 @@ def modules():
         "homeassistant.helpers.update_coordinator": make_module(
             "homeassistant.helpers.update_coordinator", CoordinatorEntity=CoordinatorEntity
         ),
-        "homeassistant.const": make_module("homeassistant.const", CONF_ENTITY_ID="entity_id"),
+        "homeassistant.const": make_module("homeassistant.const", CONF_ENTITY_ID="entity_id", MAX_LENGTH_STATE_STATE=255),
         "homeassistant.exceptions": make_module(
             "homeassistant.exceptions", HomeAssistantError=type("HomeAssistantError", (Exception,), {})
         ),
@@ -53,6 +53,9 @@ def modules():
         ),
         f"{package}.client": make_module(
             f"{package}.client", SolarwattError=type("SolarwattError", (Exception,), {})
+        ),
+        f"{package}.schedule_services": make_module(
+            f"{package}.schedule_services", async_register_schedule_services=Mock()
         ),
         f"{package}.sensor_meta": make_module(
             f"{package}.sensor_meta", guess_ha_meta=lambda *args: {}

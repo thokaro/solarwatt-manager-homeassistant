@@ -136,6 +136,10 @@ class KiwiGridHEMSProtocolError(KiwiGridHEMSError):
     """Unexpected API response."""
 
 
+class KiwiGridHEMSMissingResourceError(KiwiGridHEMSProtocolError):
+    """The requested resource was absent or returned no content."""
+
+
 def _raise_for_login_http_error(status: int, *, where: str) -> None:
     """Classify login HTTP failures as authentication or connection errors."""
     if status < 400:
@@ -143,6 +147,13 @@ def _raise_for_login_http_error(status: int, *, where: str) -> None:
     if status in (401, 403):
         raise KiwiGridHEMSAuthError(f"{where} failed with HTTP {status}")
     raise KiwiGridHEMSConnectionError(f"{where} failed with HTTP {status}")
+
+
+def _schedule_path(device_id: str) -> str:
+    value = device_id.strip()
+    if value in ("", ".", ".."):
+        raise KiwiGridHEMSProtocolError("Invalid schedule device")
+    return f"/device/{quote(value, safe='')}/schedule"
 
 
 class KiwiGridHEMSClient:
@@ -439,9 +450,9 @@ class KiwiGridHEMSClient:
                             f"HEMS authentication failed while requesting {where}"
                         )
 
-                    if resp.status == 404:
-                        raise KiwiGridHEMSProtocolError(
-                            f"HEMS endpoint not found while requesting {where}"
+                    if resp.status in (204, 404):
+                        raise KiwiGridHEMSMissingResourceError(
+                            f"HTTP {resp.status} while requesting {where}"
                         )
 
                     resp.raise_for_status()
@@ -557,6 +568,23 @@ class KiwiGridHEMSClient:
         return await self._async_get_list_endpoint(
             ENDPOINT_DEVICE,
             where="GET /v13/device",
+        )
+
+    async def async_get_device_schedule(self, device_id: str) -> dict[str, Any] | None:
+        """Return a week, or None if the device's schedule status needs verification."""
+        path = _schedule_path(device_id)
+        try:
+            payload = await self._async_get_json(path, where="GET /v13/device/{id}/schedule")
+        except KiwiGridHEMSMissingResourceError:
+            return None
+        if not isinstance(payload, dict):
+            raise KiwiGridHEMSProtocolError("Expected a schedule object")
+        return payload
+
+    async def async_set_device_schedule(self, device_id: str, week: dict[str, Any]) -> None:
+        """Replace a complete user schedule, including an explicit empty week."""
+        await self._async_send_json(
+            "PUT", _schedule_path(device_id), payload=week, where="PUT /v13/device/{id}/schedule"
         )
 
     async def async_get_device_optimizations(self) -> list[dict[str, Any]]:

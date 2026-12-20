@@ -17,6 +17,7 @@ def modules():
 
     stubs = {
         **make_homeassistant_stubs(),
+        "homeassistant.const": make_module("homeassistant.const", MAX_LENGTH_STATE_STATE=255),
         "homeassistant.components.sensor": make_module(
             "homeassistant.components.sensor",
             SensorEntity=type("SensorEntity", (), {}),

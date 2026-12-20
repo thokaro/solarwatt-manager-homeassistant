@@ -1,5 +1,11 @@
 {
   "exceptions": {
+    "schedule_unavailable": {"message": "The device is unavailable or access was denied."},
+    "schedule_invalid": {"message": "Invalid or unsupported schedule data."},
+    "schedule_text_invalid": {"message": "Invalid schedule on line {line}. Check the days, times, mode and overlaps."},
+    "schedule_conflict": {"message": "The schedule has changed. Reload it."},
+    "schedule_unconfirmed": {"message": "The portal did not confirm the changes. Check the schedule."},
+    "schedule_failed": {"message": "Unable to synchronize the schedule with the portal."},
     "invalid_backup_reserve": {"message": "Backup reserve must be 0 or between {min} and 100 percent."},
     "backup_reserve_failed": {"message": "Unable to update the battery backup reserve."}
   },
@@ -661,6 +667,47 @@
       "self_sufficiency_composition_pv": {
         "name": "Self-supply PV share"
       },
+      "schedule_text": {
+        "name": "Schedule",
+        "state": {
+          "empty": "No schedule",
+          "unreadable": "Portal schedule unavailable",
+          "long": "See weekly schedule"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Weekly schedule"
+          },
+          "measurement": {
+            "name": "Measurement",
+            "state": {
+              "updating": "Checking update",
+              "partial": "Partially cleared",
+              "clearing": "Checking deletion",
+              "updated": "Update visible",
+              "cleared": "Deletion visible",
+              "conflict": "Different schedule received",
+              "timeout": "Unconfirmed after 24 hours",
+              "failed": "Read failed"
+            }
+          },
+          "first_partial_seconds": {
+            "name": "First partial deletion after (s)"
+          },
+          "last_read_error_seconds": {
+            "name": "Last read error after (s)"
+          },
+          "last_mismatch_seconds": {
+            "name": "Last mismatch (s)"
+          },
+          "update_seconds": {
+            "name": "Update visible after (s)"
+          },
+          "clear_seconds": {
+            "name": "Deletion visible after (s)"
+          }
+        }
+      },
       "kiwi_os_version": {
         "name": "kiwiOS version"
       }
@@ -694,6 +741,40 @@
     }
   },
   "services": {
+    "list_schedule_devices": {
+      "name": "List schedule devices",
+      "description": "List selected batteries, wallboxes and smart plugs with their Home Assistant names."
+    },
+    "get_schedule": {
+      "name": "Read schedule",
+      "description": "Read one device’s weekly schedule from the SOLARWATT portal."
+    },
+    "set_schedule_text": {
+      "name": "Send schedule as text",
+      "description": "Replace all slots on the specified days in the portal. Other days stay unchanged.",
+      "fields": {
+        "schedule": {
+          "name": "Weekly schedule",
+          "description": "One slot per line. For batteries use “Mon-Fri 02:00-05:00 charge” or “Sat,Sun 17:00-20:00 hold”. For plugs and wallboxes use “Mon-Fri 18:00-22:00”. “Sun clear” removes all Sunday slots."
+        },
+        "preview": {
+          "name": "Preview only",
+          "description": "Show the resulting week without sending it. Turn off to save."
+        },
+        "revision": {
+          "name": "Loaded revision",
+          "description": "Optional revision from the preview. Abort if the schedule has changed since then."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Save schedule",
+      "description": "Replace changed days and verify the weekly schedule in the portal.",
+      "fields": {
+        "revision": {"name": "Loaded revision"},
+        "changes": {"name": "Changed weekdays"}
+      }
+    },
     "calculate_all_stats_values": {
       "name": "Calculate all stats total values",
       "description": "Calculate offsets for all SOLARWATT stats total sensors from completed previous KiwiGrid year values.",

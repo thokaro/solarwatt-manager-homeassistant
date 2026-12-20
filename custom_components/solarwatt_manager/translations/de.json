@@ -1,5 +1,11 @@
 {
   "exceptions": {
+    "schedule_unavailable": {"message": "Gerät nicht verfügbar oder Zugriff verweigert."},
+    "schedule_invalid": {"message": "Ungültige oder nicht unterstützte Zeitplandaten."},
+    "schedule_text_invalid": {"message": "Ungültiger Zeitplan in Zeile {line}. Prüfe Tage, Zeiten, Betriebsart und Überschneidungen."},
+    "schedule_conflict": {"message": "Der Zeitplan hat sich geändert. Lade ihn erneut."},
+    "schedule_unconfirmed": {"message": "Das Portal hat die Änderung nicht bestätigt. Prüfe den Zeitplan."},
+    "schedule_failed": {"message": "Der Zeitplan konnte nicht mit dem Portal abgeglichen werden."},
     "invalid_backup_reserve": {"message": "Die Notstromreserve muss 0 oder zwischen {min} und 100 Prozent liegen."},
     "backup_reserve_failed": {"message": "Die Notstromreserve konnte nicht aktualisiert werden."}
   },
@@ -661,6 +667,47 @@
       "self_sufficiency_composition_pv": {
         "name": "PV-Anteil der Eigenversorgung"
       },
+      "schedule_text": {
+        "name": "Zeitplan",
+        "state": {
+          "empty": "Kein Zeitplan",
+          "unreadable": "Portalstand nicht lesbar",
+          "long": "Siehe Wochenplan"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Wochenplan"
+          },
+          "measurement": {
+            "name": "Messung",
+            "state": {
+              "updating": "Änderung wird geprüft",
+              "partial": "Teilweise gelöscht",
+              "clearing": "Löschung wird geprüft",
+              "updated": "Änderung sichtbar",
+              "cleared": "Löschung sichtbar",
+              "conflict": "Anderer Plan empfangen",
+              "timeout": "Nach 24 Stunden nicht bestätigt",
+              "failed": "Abruf fehlgeschlagen"
+            }
+          },
+          "first_partial_seconds": {
+            "name": "Erste Teillöschung nach (s)"
+          },
+          "last_read_error_seconds": {
+            "name": "Letzter Lesefehler nach (s)"
+          },
+          "last_mismatch_seconds": {
+            "name": "Letzte Abweichung (s)"
+          },
+          "update_seconds": {
+            "name": "Änderung sichtbar nach (s)"
+          },
+          "clear_seconds": {
+            "name": "Löschung sichtbar nach (s)"
+          }
+        }
+      },
       "kiwi_os_version": {
         "name": "kiwiOS-Version"
       }
@@ -694,6 +741,40 @@
     }
   },
   "services": {
+    "list_schedule_devices": {
+      "name": "Zeitplangeräte auflisten",
+      "description": "Zeigt ausgewählte Batterien, Wallboxen und Plugs mit ihren Home-Assistant-Gerätenamen an."
+    },
+    "get_schedule": {
+      "name": "Zeitplan laden",
+      "description": "Lädt den Wochenplan eines Geräts aus dem SOLARWATT Portal."
+    },
+    "set_schedule_text": {
+      "name": "Zeitplan als Text senden",
+      "description": "Ersetzt die Zeitfenster der angegebenen Tage im Portal. Alle übrigen Tage bleiben unverändert.",
+      "fields": {
+        "schedule": {
+          "name": "Wochenplan",
+          "description": "Ein Zeitfenster pro Zeile. Batterie z. B. „Mo–Fr 02:00–05:00 Laden“ oder „Sa, So 17:00–20:00 Halten“. Für Plug und Wallbox genügt „Mo–Fr 18:00–22:00“. „So löschen“ entfernt die Sonntagszeiten."
+        },
+        "preview": {
+          "name": "Nur Vorschau",
+          "description": "Zeigt die gesamte geplante Woche an, ohne sie zu senden. Deaktivieren zum Speichern."
+        },
+        "revision": {
+          "name": "Geladener Stand",
+          "description": "Optionaler Wert „revision“ aus der Vorschau. Bricht bei zwischenzeitlichen Änderungen ab."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Zeitplan speichern",
+      "description": "Ersetzt die geänderten Tage und prüft anschließend den Wochenplan im Portal.",
+      "fields": {
+        "revision": {"name": "Geladener Stand"},
+        "changes": {"name": "Geänderte Wochentage"}
+      }
+    },
     "calculate_all_stats_values": {
       "name": "Alle Statistik-Totalwerte berechnen",
       "description": "Berechnet Offsets für alle SOLARWATT Statistik-Total-Sensoren aus abgeschlossenen vorherigen KiwiGrid-Jahreswerten.",

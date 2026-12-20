@@ -20,6 +20,7 @@ from .const import (
     get_selected_thing_uids,
 )
 from .naming import clean_item_key
+from .schedule import PROFILES
 from .hems_api import ENERGY_OVERVIEW_THING_UID, GATEWAY_VERSION_ITEM_NAME
 from .registry import (
     device_has_config_entry,
@@ -66,6 +67,17 @@ def get_hems_device_id(thing: Mapping[str, Any], fallback_uid: str) -> str:
     properties = thing.get("properties")
     props = properties if isinstance(properties, Mapping) else {}
     return str(props.get("identifier") or fallback_uid or "").strip()
+
+
+def get_schedule_profile(thing: Mapping[str, Any]) -> str | None:
+    """Share device eligibility between schedule actions and diagnostics."""
+    if get_hems_device_id(thing, "") in ("", "unknown"):
+        return None
+    return PROFILES.get(str(thing["properties"].get("kiwigridKind") or ""))
+
+
+def build_thing_schedule_unique_id(entry_id: str, thing_uid: str) -> str:
+    return f"{build_thing_sensor_unique_id(entry_id, thing_uid)}_schedule_text"
 
 
 def build_thing_override_reset_unique_id(entry_id: str, thing_uid: str) -> str:
@@ -273,6 +285,8 @@ def _selected_entity_unique_ids(
             continue
         expected_unique_ids.update(_thing_entity_unique_ids(entry.entry_id, thing_uid))
         if isinstance(thing, Mapping):
+            if get_schedule_profile(thing):
+                expected_unique_ids.add(build_thing_schedule_unique_id(entry.entry_id, thing_uid))
             if is_hems_battery_thing(thing):
                 expected_unique_ids.add(
                     build_thing_backup_state_of_charge_unique_id(entry.entry_id, thing_uid)
@@ -358,27 +372,35 @@ def _apply_expected_entity_selection(
 
 
 # Device-registry helpers.
+def _device_info_fields(info: dr.DeviceInfo) -> dict[str, Any]:
+    """Get registry arguments for both legacy dictionaries and HA dataclasses."""
+    return info if isinstance(info, dict) else info.as_dict()
+
+
 def update_manager_device_info(
     hass: HomeAssistant,
     entry: SOLARWATTConfigEntry,
     gateway_info: Mapping[str, Any],
 ) -> None:
     """Update the existing Manager identity with optional gateway metadata."""
+    version = gateway_info.get("kiwiOsEdgeVersion")
+    serial = gateway_info.get("serialNumber")
+    metadata: dict[str, str] = {}
+    if isinstance(version, str) and version.strip():
+        metadata["sw_version"] = version.strip()
+    if isinstance(serial, str) and serial.strip():
+        metadata["serial_number"] = serial.strip()
+    if not metadata:
+        return
+
     device_info = build_device_info(
         get_device_registry_anchor(entry),
         entry.title,
         str(entry.data.get(CONF_HOST) or "").strip().lower(),
     )
-    version = gateway_info.get("kiwiOsEdgeVersion")
-    serial = gateway_info.get("serialNumber")
-    if isinstance(version, str) and version.strip():
-        device_info["sw_version"] = version.strip()
-    if isinstance(serial, str) and serial.strip():
-        device_info["serial_number"] = serial.strip()
-    if "sw_version" in device_info or "serial_number" in device_info:
-        dr.async_get(hass).async_get_or_create(
-            config_entry_id=entry.entry_id, **device_info
-        )
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, **_device_info_fields(device_info), **metadata
+    )
 
 
 def ensure_parent_devices_registered(
@@ -423,7 +445,7 @@ def ensure_parent_devices_registered(
             config_entry_id=entry.entry_id,
             **{
                 key: value
-                for key, value in device_info.items()
+                for key, value in _device_info_fields(device_info).items()
                 if value is not None
             },
         )

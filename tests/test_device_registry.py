@@ -120,8 +120,17 @@ def _entry():
     )
 
 
+class AttributeDeviceInfo(SimpleNamespace):
+    """Expose the current HA conversion API without the deprecated mapping methods."""
+
+    def as_dict(self):
+        return vars(self).copy()
+
+
+@pytest.mark.parametrize("info_type", [dict, AttributeDeviceInfo])
 @pytest.mark.parametrize("already_registered", [False, True])
-def test_gateway_metadata_preserves_manager_identity(modules, already_registered):
+def test_gateway_metadata_preserves_manager_identity(modules, monkeypatch, info_type, already_registered):
+    monkeypatch.setattr(modules.const, "DeviceInfo", info_type)
     entry = _entry()
     entry.title = "SOLARWATT Manager"
     entry.data["host"] = "manager.local"
@@ -189,7 +198,9 @@ def test_parent_links_use_only_an_owned_registered_selected_device(modules, pare
     assert info["identifiers"] == {(DOMAIN, "installation:child")}
 
 
-def test_parent_is_registered_before_child_metadata_is_built(modules):
+@pytest.mark.parametrize("info_type", [dict, AttributeDeviceInfo])
+def test_parent_is_registered_before_child_metadata_is_built(modules, monkeypatch, info_type):
+    monkeypatch.setattr(modules.const, "DeviceInfo", info_type)
     hass = SimpleNamespace(devices=ModernRegistry())
     things = _things()
 
@@ -200,6 +211,9 @@ def test_parent_is_registered_before_child_metadata_is_built(modules):
 
     parent = hass.devices.async_get_device_by_identifier((DOMAIN, "installation:parent"), "entry")
     assert parent is not None
+    assert not hasattr(parent, "serial_number")
+    if info_type is AttributeDeviceInfo:
+        info = info.as_dict()
     assert info["via_device_id"] == parent.id
     assert "via_device" not in info
 

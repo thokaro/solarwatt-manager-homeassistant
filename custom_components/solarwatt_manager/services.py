@@ -12,6 +12,7 @@ import homeassistant.helpers.config_validation as cv
 
 from .client import SolarwattError
 from .const import DOMAIN
+from .schedule_services import async_register_schedule_services
 from .sensor import STATS_TOTAL_ENTITY_MAP, SOLARWATTStatsTotalSensor
 
 _LOGGER = logging.getLogger(__name__)
@@ -111,6 +112,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         _async_reset_stats_value,
         schema=RESET_STATS_VALUE_SCHEMA,
     )
+    async_register_schedule_services(hass)
     domain_data["services_registered"] = True
 
 

@@ -1,3 +1,46 @@
+list_schedule_devices: {}
+
+get_schedule:
+  target:
+    device:
+      integration: solarwatt_manager
+
+set_schedule:
+  target:
+    device:
+      integration: solarwatt_manager
+  fields:
+    revision:
+      required: true
+      selector:
+        text:
+    changes:
+      required: true
+      selector:
+        object:
+
+set_schedule_text:
+  target:
+    device:
+      integration: solarwatt_manager
+  fields:
+    schedule:
+      required: true
+      example: |-
+        Mon-Fri 02:00-05:00 charge
+        Sat,Sun 17:00-20:00 hold
+      selector:
+        text:
+          multiline: true
+    preview:
+      default: false
+      selector:
+        boolean:
+    revision:
+      advanced: true
+      selector:
+        text:
+
 calculate_all_stats_values:
   name: Calculate all stats total values
   description: Start a background calculation that stores offsets for all derived SOLARWATT stats total sensors by summing completed previous KiwiGrid year values.

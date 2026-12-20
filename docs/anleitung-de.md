@@ -2,7 +2,7 @@
 
 [English README](../README.md) | **Deutsche Anleitung**
 
-Die Integration verbindet einen SOLARWATT Manager Flex oder Rail mit Home Assistant. Du kannst lokale Live-Daten, Daten aus dem SOLARWATT Manager Portal oder beide Quellen gemeinsam verwenden. Diese Anleitung beschreibt Installation, Einrichtung und Nutzung einschließlich der Tarif-Erweiterungen in Version 2026.11.2.
+Die Integration verbindet einen SOLARWATT Manager Flex oder Rail mit Home Assistant. Du kannst lokale Live-Daten, Daten aus dem SOLARWATT Manager Portal oder beide Quellen gemeinsam verwenden. Für Batterie, Wallbox und Plug kannst du [Zeitpläne](#zeitpläne) direkt am Gerät prüfen und über die Karte oder eine Aktion bearbeiten.
 
 ## Voraussetzungen und Datenquellen
 
@@ -19,7 +19,13 @@ Bei kombinierter Einrichtung arbeiten die Quellen unabhängig voneinander. Lokal
 
 ## Installation
 
-### Über HACS
+### Über den Marketplace ab Home Assistant 2026.11
+
+1. Öffne **Einstellungen → Marketplace** und suche nach **SOLARWATT Manager**.
+2. Wähle die Integration aus und klicke auf **Installieren**. Starte Home Assistant neu, falls du dazu aufgefordert wirst.
+3. Richte die Verbindung unter **Einstellungen → Geräte & Dienste** ein. Bei der Übernahme einer vorhandenen HACS-Installation bleiben die Einstellungen erhalten.
+
+### Über HACS bis Home Assistant 2026.10
 
 1. Öffne HACS in Home Assistant.
 2. Suche nach **SOLARWATT Manager**, gegebenenfalls mit dem Filter **Integration**.
@@ -75,6 +81,43 @@ Alle Zeitintervalle einschließlich Profil-Cache erlauben **10 bis 3600 Sekunden
 Beim Power-unavailable-Schwellwert `3` bleibt bei den ersten beiden aufeinanderfolgenden `unavailable`-Werten der letzte gültige Leistungswert stehen. Erst beim dritten wechselt der Sensor auf `unavailable`.
 
 Monats- und Jahres-Energiesummen kombinieren zwischengespeicherte abgeschlossene Tage mit dem heutigen Wert. Korrekturen abgeschlossener Tage erscheinen beim nächsten täglichen Abruf. Monats- und Jahresquoten für Autarkie und Eigenverbrauch werden einmal täglich aktualisiert; heutige Quoten folgen dem Stats-Intervall. Nach Mitternacht aktualisiert jede Installation diese Tageswerte beim ersten Stats-Abruf nach einer eigenen, zufälligen Wartezeit von bis zu 30 Minuten; bis dahin bleiben die bisherigen Summen und Quoten stehen. Ein fehlgeschlagener Tagesabruf wird beim ersten Stats-Abruf nach frühestens 15 Minuten wiederholt. Neuladen der Integration leert diese täglichen Caches und den Profil-Cache.
+
+## Zeitpläne
+
+Die Zeitplanaktionen stehen ab **SOLARWATT Manager 2026.12.1** zur Verfügung. Richte den Portalzugang ein und wähle in den Optionen die gewünschten Geräte aus.
+
+Unter **Gerät → Diagnose → Zeitplan** siehst du die zuletzt aus dem Portal gelesene Woche. Im Attribut **Wochenplan** kannst du den vollständigen Text kopieren. Eine leere Woche ergibt **Kein Zeitplan**. Scheitert ein Abruf während der Batteriemessung, erscheint **Portalstand nicht lesbar**.
+
+Liefert das Portal für denselben Tag ein Zeitfenster mehrfach mit exakt denselben Angaben, zählt es nur einmal. Das Lesen ändert nichts im Portal. Bei widersprüchlichen Überschneidungen bleibt das Speichern gesperrt.
+
+### Dashboard-Karte einrichten
+
+1. Öffne **Einstellungen → Marketplace → Über Link hinzufügen**. Gib `https://github.com/thokaro/solarwatt-schedule-card` ein und wähle **Hinzufügen**. Wähle bei Bedarf **Dashboard** als Typ.
+2. Installiere **SOLARWATT Schedule Card** und lade den Browser neu. Für ältere Versionen siehe [Installation mit HACS](https://github.com/thokaro/solarwatt-schedule-card/blob/main/README.de.md#installation).
+3. Bearbeite dein Dashboard, wähle **Karte hinzufügen → Manuell** und füge diese Konfiguration ein.
+
+```yaml
+type: custom:solarwatt-schedule-card
+```
+
+Wähle das Gerät und vergleiche den Plan vor dem Speichern mit dem Portal. **Bestätigte Änderungen im Portal können echte Geräte steuern.** Zum Ausprobieren mit Beispieldaten ergänze `demo: true`. Die Karte wird separat installiert und aktualisiert.
+
+<img src="schedule-de.png" width="520" alt="Wochenübersicht der Browserdemo mit Ladezeiten und gehaltenem Ladezustand">
+
+### Ohne Karte bearbeiten
+
+Öffne **Entwicklerwerkzeuge → Aktionen → SOLARWATT Manager → Zeitplan als Text senden**. Wähle ein Gerät und aktiviere **Nur Vorschau**. Für eine Batterie kannst du im Feld **Wochenplan** diese zwei Zeilen ausprobieren.
+
+```text
+Mo–Fr 01:00–05:00 Laden
+Mo–Fr 17:00–20:00 Halten
+```
+
+Für Wallboxen und Plugs entfallen die Betriebsarten. Beim Speichern werden nur die genannten Tage ersetzt. Die Vorschau lässt den Portalplan unverändert. Nutze zum Beispiel `So löschen`, um alle Sonntagsfenster zu entfernen. [Weitere Aktionsbeispiele auf Englisch](schedules.md)
+
+**⚠️ Prüfe nach einem Reset den gesamten Batteriezeitplan.** Im Test lieferte das Portal nach über einer Stunde noch ein Zeitfenster zurück. Bereits gelöschte Zeitfenster können wieder erscheinen. Sende die Änderung bei ausstehender Bestätigung nicht erneut. [Diskussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
+
+Bei aktiviertem Zeitplansensor prüft die Integration eine ausstehende Änderung bis zu 24 Stunden lang. Unter **Diagnose → Zeitplan** zeigt **Letzte Abweichung (s)** den Zeitpunkt des letzten abweichenden Abrufs seit dem Senden. **Löschung sichtbar nach (s)** erscheint erst beim ersten Abruf einer leeren Woche. Ein Neustart oder Neuladen der Integration beendet die Messung.
 
 ## Notstromreserve einstellen
 

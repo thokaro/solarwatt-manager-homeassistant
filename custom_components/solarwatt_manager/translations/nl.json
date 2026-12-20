@@ -1,5 +1,11 @@
 {
   "exceptions": {
+    "schedule_unavailable": {"message": "Apparaat niet beschikbaar of toegang geweigerd."},
+    "schedule_invalid": {"message": "Ongeldige of niet-ondersteunde schemagegevens."},
+    "schedule_text_invalid": {"message": "Ongeldig schema op regel {line}. Controleer dagen, tijden, modus en overlappingen."},
+    "schedule_conflict": {"message": "Het schema is gewijzigd. Laad het opnieuw."},
+    "schedule_unconfirmed": {"message": "Het portaal heeft de wijzigingen niet bevestigd. Controleer het schema."},
+    "schedule_failed": {"message": "Kan het tijdschema niet met het portaal synchroniseren."},
     "invalid_backup_reserve": {"message": "De noodreserve moet 0 zijn of tussen {min} en 100 procent liggen."},
     "backup_reserve_failed": {"message": "De noodreserve kon niet worden bijgewerkt."}
   },
@@ -661,6 +667,47 @@
       "self_sufficiency_composition_pv": {
         "name": "PV-aandeel in zelfvoorziening"
       },
+      "schedule_text": {
+        "name": "Tijdschema",
+        "state": {
+          "empty": "Geen tijdschema",
+          "unreadable": "Portaalschema niet beschikbaar",
+          "long": "Zie weekschema"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Weekschema"
+          },
+          "measurement": {
+            "name": "Meting",
+            "state": {
+              "updating": "Wijziging controleren",
+              "partial": "Gedeeltelijk verwijderd",
+              "clearing": "Verwijdering controleren",
+              "updated": "Wijziging zichtbaar",
+              "cleared": "Verwijdering zichtbaar",
+              "conflict": "Ander schema ontvangen",
+              "timeout": "Na 24 uur niet bevestigd",
+              "failed": "Ophalen mislukt"
+            }
+          },
+          "first_partial_seconds": {
+            "name": "Eerste gedeeltelijke verwijdering na (s)"
+          },
+          "last_read_error_seconds": {
+            "name": "Laatste leesfout na (s)"
+          },
+          "last_mismatch_seconds": {
+            "name": "Laatste afwijking (s)"
+          },
+          "update_seconds": {
+            "name": "Wijziging zichtbaar na (s)"
+          },
+          "clear_seconds": {
+            "name": "Verwijdering zichtbaar na (s)"
+          }
+        }
+      },
       "kiwi_os_version": {
         "name": "kiwiOS-versie"
       }
@@ -694,6 +741,40 @@
     }
   },
   "services": {
+    "list_schedule_devices": {
+      "name": "Apparaten voor tijdschema’s tonen",
+      "description": "Toont geselecteerde batterijen, laadpunten en slimme stekkers met hun namen in Home Assistant."
+    },
+    "get_schedule": {
+      "name": "Tijdschema laden",
+      "description": "Leest het weekschema van één apparaat uit het SOLARWATT-portaal."
+    },
+    "set_schedule_text": {
+      "name": "Schema als tekst verzenden",
+      "description": "Vervangt de tijdvakken van de opgegeven dagen in het portaal. De overige dagen blijven gelijk.",
+      "fields": {
+        "schedule": {
+          "name": "Weekschema",
+          "description": "Eén tijdvak per regel. Gebruik voor batterijen “Mon-Fri 02:00-05:00 charge” of “Sat,Sun 17:00-20:00 hold”. Gebruik voor stekkers en laadpunten “Mon-Fri 18:00-22:00”. “Sun clear” wist alle tijdvakken op zondag."
+        },
+        "preview": {
+          "name": "Alleen voorbeeld",
+          "description": "Toon de hele week zonder deze te verzenden. Schakel dit uit om op te slaan."
+        },
+        "revision": {
+          "name": "Geladen versie",
+          "description": "Optionele versie uit het voorbeeld. Stopt als het schema intussen is gewijzigd."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Tijdschema opslaan",
+      "description": "Vervangt de gewijzigde dagen en controleert het weekschema in het portaal.",
+      "fields": {
+        "revision": {"name": "Geladen versie"},
+        "changes": {"name": "Gewijzigde weekdagen"}
+      }
+    },
     "calculate_all_stats_values": {
       "name": "Alle statistiek-totalen berekenen",
       "description": "Berekent offsets voor alle SOLARWATT statistiek-totaalsensoren uit afgeronde eerdere KiwiGrid-jaarwaarden.",

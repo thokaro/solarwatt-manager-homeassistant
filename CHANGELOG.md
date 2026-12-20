@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026.12.1
+
+### 📅 Portal schedules
+
+- Edit schedules from the optional [SOLARWATT Schedule Card](https://github.com/thokaro/solarwatt-schedule-card) or [Home Assistant actions](docs/schedules.md). Thanks to @Hellmy for the proposal in [PR #27](https://github.com/thokaro/solarwatt-manager-homeassistant/pull/27).
+- Count exact duplicate portal slots once per day in the card, diagnostic sensor and revision check. When saving an edit, send each slot only once. Keep rejecting conflicting overlaps.
+- Measure when battery schedule changes and deletions first appear in the portal readback. The integration keeps checking for up to 24 hours through temporary read failures and reports partial deletions until the full week is empty or a conflicting change appears. It records both durations separately and never repeats the write.
+- Show the portal week under **Diagnostics → Schedule** for selected HEMS batteries, wallboxes and plugs. The full text is available in the **Weekly schedule** attribute, including plans longer than the Home Assistant state limit. Enabled sensors share action reads and use the existing device and profile refresh intervals.
+- Use the Home Assistant `DeviceInfo.as_dict()` API for Manager metadata and parent registration while retaining compatibility with older dictionary-based versions.
+- Allow up to ten seconds of wait time for delayed portal schedule confirmations. Keep the immediate check and never repeat the write automatically.
+- Send an explicit empty list for cleared battery days and verify the resulting week. A battery may take longer than the initial confirmation window to reflect the deletion.
+- Keep plug and wallbox schedules editable when the portal omits `isUserSchedule` on plain `ON` windows. Preserve explicit restrictions and unknown metadata.
+- Add `solarwatt_manager.set_schedule_text` for batteries, wallboxes and plugs. Preview a complete week, replace only named days and optionally check the preview revision before writing.
+- Keep equivalent schedules stable across slot reordering and empty days. Distinguish matching read-only schedules from conflicting edits during readback.
+- Verify missing schedules against current device optimization data before opening an empty week. Log failed schedule reads without device identifiers or response bodies.
+- Add the Manager actions `list_schedule_devices`, `get_schedule` and `set_schedule` for HEMS batteries, EV stations and plugs. Portal mode checks revisions before writes and reads back the complete week. No migration is required. Live tests confirmed editing and clearing schedules on a plug and a wallbox.
+
+### 🔋 Clearing battery schedules
+
+**⚠️ Check the full battery schedule after a reset.** In one test, the portal still returned the last slot after more than an hour. Previously cleared slots may also reappear. [Discussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
+
+Thanks to [**@twonky4**](https://github.com/twonky4) for sharing insights into the KiwiGrid API in [PR #17](https://github.com/thokaro/solarwatt-manager-homeassistant/pull/17).
+
 ## 2026.12.0
 
 ### 🛠️ Changes
