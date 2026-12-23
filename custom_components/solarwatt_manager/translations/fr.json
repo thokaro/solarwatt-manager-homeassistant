@@ -4,6 +4,9 @@
     "schedule_invalid": {"message": "Données du programme invalides ou non prises en charge."},
     "schedule_text_invalid": {"message": "Programme incorrect à la ligne {line}. Vérifiez les jours, les horaires, le mode et les chevauchements."},
     "schedule_conflict": {"message": "Le programme a changé. Rechargez-le."},
+    "schedule_overlap": {"message": "Des créneaux de batterie se chevauchent sur le portail. Corrigez ou supprimez ces créneaux avant d’enregistrer."},
+    "schedule_pending": {"message": "La modification précédente attend une confirmation. Aucun nouvel envoi. Vérifiez le programme du portail."},
+    "schedule_pending_changed": {"message": "Le verrou a expiré ou a changé. Vérifiez à nouveau le programme du portail."},
     "schedule_unconfirmed": {"message": "Le portail n’a pas confirmé les modifications. Vérifiez le programme."},
     "schedule_failed": {"message": "Impossible de synchroniser le programme avec le portail."},
     "invalid_backup_reserve": {"message": "La réserve de secours doit être égale à 0 ou comprise entre {min} et 100 pour cent."},
@@ -670,17 +673,26 @@
       "schedule_text": {
         "name": "Planning",
         "state": {
+          "automatic": "Créneaux automatiques uniquement",
           "empty": "Aucun planning",
           "unreadable": "Planning du portail indisponible",
           "long": "Voir le planning hebdomadaire"
         },
         "state_attributes": {
+          "last_sent_schedule": {
+            "name": "Dernier programme envoyé"
+          },
+          "automatic_schedule": {
+            "name": "Créneaux automatiques"
+          },
           "schedule": {
             "name": "Planning hebdomadaire"
           },
           "measurement": {
             "name": "Mesure",
             "state": {
+              "overlap": "Créneaux en chevauchement sur le portail",
+              "released": "Vérification arrêtée manuellement",
               "updating": "Vérification de la modification",
               "partial": "Suppression partielle",
               "clearing": "Vérification de la suppression",
@@ -750,6 +762,23 @@
       "description": "Lit le programme hebdomadaire d’un appareil dans le portail SOLARWATT.",
       "fields": {
         "device_id": {"name": "Appareil"}
+      }
+    },
+    "release_schedule_lock": {
+      "name": "Déverrouiller le programme",
+      "description": "Arrête uniquement la vérification locale. Le portail peut encore appliquer la modification précédente. Aucun envoi ni aucune annulation.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil"
+        },
+        "pending_id": {
+          "name": "Identifiant de la modification en attente",
+          "description": "Utilisez pending_id de la dernière réponse de get_schedule."
+        },
+        "confirm": {
+          "name": "Lever le verrou local",
+          "description": "J’ai vérifié le programme du portail et je souhaite lever le verrou."
+        }
       }
     },
     "set_schedule_text": {

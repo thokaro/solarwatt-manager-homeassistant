@@ -131,6 +131,7 @@ async def async_setup_entry(
             translated[f"{prefix}schedule_text.state.empty"],
             translated[f"{prefix}schedule_text.state.long"],
             translated[f"{prefix}schedule_text.state.unreadable"],
+            translated[f"{prefix}schedule_text.state.automatic"],
         ),
     )
 
@@ -603,8 +604,8 @@ class SOLARWATTScheduleSensor(CoordinatorEntity, SensorEntity):
 
     _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({
-        "schedule", "measurement", "last_mismatch_seconds", "last_read_error_seconds",
-        "first_partial_seconds", "update_seconds", "clear_seconds",
+        "schedule", "automatic_schedule", "measurement", "last_mismatch_seconds", "last_read_error_seconds",
+        "first_partial_seconds", "update_seconds", "clear_seconds", "last_sent_schedule",
     })
     entity_description = SensorEntityDescription(
         key="schedule_text", translation_key="schedule_text",
@@ -613,7 +614,7 @@ class SOLARWATTScheduleSensor(CoordinatorEntity, SensorEntity):
 
     def __init__(
         self, coordinator, uid: str, thing: dict[str, Any], portal_id: str,
-        selected: set[str] | None, language: str, empty: str, long_plan: str, unreadable: str,
+        selected: set[str] | None, language: str, empty: str, long_plan: str, unreadable: str, automatic: str,
     ) -> None:
         super().__init__(coordinator)
         entry = coordinator.entry
@@ -628,6 +629,7 @@ class SOLARWATTScheduleSensor(CoordinatorEntity, SensorEntity):
         self._empty = empty
         self._long_plan = long_plan
         self._unreadable = unreadable
+        self._automatic = automatic
         self._attr_native_value: str | None = None
         self._attr_extra_state_attributes: dict[str, str | float] = {}
 
@@ -645,16 +647,18 @@ class SOLARWATTScheduleSensor(CoordinatorEntity, SensorEntity):
 
     @callback
     def _update_schedule(self, text: str | None) -> None:
+        attributes = self.coordinator.schedule_timing(self._portal_id)
         value = text
         if text == "":
-            value = self._empty
+            value = self._automatic if attributes.get("automatic_schedule") else self._empty
         elif text and len(text) > MAX_LENGTH_STATE_STATE:
             value = self._long_plan
-        attributes = self.coordinator.schedule_timing(self._portal_id)
         if text is None and attributes.get("measurement") in (
-            "clearing", "partial", "updating", "failed", "timeout",
+            "clearing", "partial", "updating", "conflict", "overlap", "failed", "timeout", "released",
         ):
             value = self._unreadable
+        if attributes.get("last_sent_schedule") == "":
+            attributes["last_sent_schedule"] = self._empty
         if text:
             attributes["schedule"] = text
         if value != self._attr_native_value or attributes != self._attr_extra_state_attributes:

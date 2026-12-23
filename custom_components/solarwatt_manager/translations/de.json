@@ -4,6 +4,9 @@
     "schedule_invalid": {"message": "Ungültige oder nicht unterstützte Zeitplandaten."},
     "schedule_text_invalid": {"message": "Ungültiger Zeitplan in Zeile {line}. Prüfe Tage, Zeiten, Betriebsart und Überschneidungen."},
     "schedule_conflict": {"message": "Der Zeitplan hat sich geändert. Lade ihn erneut."},
+    "schedule_overlap": {"message": "Im Portal überschneiden sich Batteriezeiten. Korrigiere oder lösche die betroffenen Zeitfenster vor dem Speichern."},
+    "schedule_pending": {"message": "Die vorherige Änderung wartet auf Bestätigung. Es wurde nichts erneut gesendet. Prüfe den Portalstand."},
+    "schedule_pending_changed": {"message": "Die Sperre ist abgelaufen oder hat sich geändert. Prüfe den Portalstand erneut."},
     "schedule_unconfirmed": {"message": "Das Portal hat die Änderung nicht bestätigt. Prüfe den Zeitplan."},
     "schedule_failed": {"message": "Der Zeitplan konnte nicht mit dem Portal abgeglichen werden."},
     "invalid_backup_reserve": {"message": "Die Notstromreserve muss 0 oder zwischen {min} und 100 Prozent liegen."},
@@ -670,17 +673,26 @@
       "schedule_text": {
         "name": "Zeitplan",
         "state": {
+          "automatic": "Nur automatische Zeitfenster",
           "empty": "Kein Zeitplan",
           "unreadable": "Portalstand nicht lesbar",
           "long": "Siehe Wochenplan"
         },
         "state_attributes": {
+          "last_sent_schedule": {
+            "name": "Zuletzt gesendeter Zeitplan"
+          },
+          "automatic_schedule": {
+            "name": "Automatische Zeitfenster"
+          },
           "schedule": {
             "name": "Wochenplan"
           },
           "measurement": {
             "name": "Messung",
             "state": {
+              "overlap": "Überlappende Zeitfenster im Portal",
+              "released": "Prüfung manuell beendet",
               "updating": "Änderung wird geprüft",
               "partial": "Teilweise gelöscht",
               "clearing": "Löschung wird geprüft",
@@ -750,6 +762,23 @@
       "description": "Lädt den Wochenplan eines Geräts aus dem SOLARWATT Portal.",
       "fields": {
         "device_id": {"name": "Gerät"}
+      }
+    },
+    "release_schedule_lock": {
+      "name": "Zeitplansperre aufheben",
+      "description": "Beendet nur die lokale Prüfung. Der frühere Auftrag kann im Portal noch wirksam werden. Es wird nichts gesendet oder storniert.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät"
+        },
+        "pending_id": {
+          "name": "Kennung der ausstehenden Änderung",
+          "description": "Verwende pending_id aus dem aktuellen Ergebnis von get_schedule."
+        },
+        "confirm": {
+          "name": "Lokale Sperre aufheben",
+          "description": "Ich habe den Portalstand geprüft und möchte die Sperre aufheben."
+        }
       }
     },
     "set_schedule_text": {

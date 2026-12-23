@@ -4,6 +4,9 @@
     "schedule_invalid": {"message": "Ongeldige of niet-ondersteunde schemagegevens."},
     "schedule_text_invalid": {"message": "Ongeldig schema op regel {line}. Controleer dagen, tijden, modus en overlappingen."},
     "schedule_conflict": {"message": "Het schema is gewijzigd. Laad het opnieuw."},
+    "schedule_overlap": {"message": "Batterijtijden overlappen elkaar in het portaal. Corrigeer of verwijder die tijdvakken voordat je opslaat."},
+    "schedule_pending": {"message": "Een eerdere wijziging wacht op bevestiging. Er is niets opnieuw verzonden. Controleer het schema in het portaal."},
+    "schedule_pending_changed": {"message": "De vergrendeling is verlopen of gewijzigd. Controleer het schema in het portaal opnieuw."},
     "schedule_unconfirmed": {"message": "Het portaal heeft de wijzigingen niet bevestigd. Controleer het schema."},
     "schedule_failed": {"message": "Kan het tijdschema niet met het portaal synchroniseren."},
     "invalid_backup_reserve": {"message": "De noodreserve moet 0 zijn of tussen {min} en 100 procent liggen."},
@@ -670,17 +673,26 @@
       "schedule_text": {
         "name": "Tijdschema",
         "state": {
+          "automatic": "Alleen automatische tijdvakken",
           "empty": "Geen tijdschema",
           "unreadable": "Portaalschema niet beschikbaar",
           "long": "Zie weekschema"
         },
         "state_attributes": {
+          "last_sent_schedule": {
+            "name": "Laatst verzonden schema"
+          },
+          "automatic_schedule": {
+            "name": "Automatische tijdvakken"
+          },
           "schedule": {
             "name": "Weekschema"
           },
           "measurement": {
             "name": "Meting",
             "state": {
+              "overlap": "Overlappende tijdvakken in het portaal",
+              "released": "Controle handmatig gestopt",
               "updating": "Wijziging controleren",
               "partial": "Gedeeltelijk verwijderd",
               "clearing": "Verwijdering controleren",
@@ -750,6 +762,23 @@
       "description": "Leest het weekschema van één apparaat uit het SOLARWATT-portaal.",
       "fields": {
         "device_id": {"name": "Apparaat"}
+      }
+    },
+    "release_schedule_lock": {
+      "name": "Schema ontgrendelen",
+      "description": "Beëindigt alleen de lokale controle. Het portaal kan de eerdere wijziging nog uitvoeren. Er wordt niets verzonden of geannuleerd.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat"
+        },
+        "pending_id": {
+          "name": "ID van de openstaande wijziging",
+          "description": "Gebruik pending_id uit het laatste antwoord van get_schedule."
+        },
+        "confirm": {
+          "name": "Lokale vergrendeling opheffen",
+          "description": "Ik heb het schema in het portaal gecontroleerd en wil de vergrendeling opheffen."
+        }
       }
     },
     "set_schedule_text": {

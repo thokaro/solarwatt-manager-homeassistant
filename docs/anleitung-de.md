@@ -88,6 +88,8 @@ Die Zeitplanaktionen stehen ab **SOLARWATT Manager 2026.12.1** zur Verfügung. R
 
 Unter **Gerät → Diagnose → Zeitplan** siehst du die zuletzt aus dem Portal gelesene Woche. Im Attribut **Wochenplan** kannst du den vollständigen Text kopieren. Eine leere Woche ergibt **Kein Zeitplan**. Scheitert ein Abruf während der Batteriemessung, erscheint **Portalstand nicht lesbar**.
 
+Ab **2026.12.2** enthält **Wochenplan** deine eigenen Zeitfenster. Vom Optimierungsmodus gesteuerte Zeiten findest du unter **Automatische Zeitfenster**. Sie bleiben beim Zurücksetzen erhalten. Die Schedule Card ab **2026.12.2** zeigt sie separat an.
+
 Liefert das Portal für denselben Tag ein Zeitfenster mehrfach mit exakt denselben Angaben, zählt es nur einmal. Das Lesen ändert nichts im Portal. Bei widersprüchlichen Überschneidungen bleibt das Speichern gesperrt.
 
 ### Dashboard-Karte einrichten
@@ -113,11 +115,23 @@ Mo–Fr 01:00–05:00 Laden
 Mo–Fr 17:00–20:00 Halten
 ```
 
+Du kannst Batteriezeiten minutengenau eingeben, etwa `Mi 03:00–03:05 Halten`.
+
+Meldet das Portal zwei eigene Batteriezeiten mit gleichem Beginn und gleicher Betriebsart, aber unterschiedlichem Ende, siehst du beide Einträge. Prüfe zuerst den Portalstand. Solange die Bestätigung aussteht, bleibt das Senden gesperrt. Wenn du danach nur das längere Zeitfenster behalten möchtest, ersetze den betroffenen Tag in der Vorschau beispielsweise durch `Mi 03:00–03:45 Halten`. Prüfe vor dem Senden die ganze Woche. Ergänze weitere gewünschte Zeiten für Mittwoch in eigenen Zeilen. Alle Überschneidungen müssen aufgelöst sein.
+
 Für Wallboxen und Plugs entfallen die Betriebsarten. Beim Speichern werden nur die genannten Tage ersetzt. Die Vorschau lässt den Portalplan unverändert. Nutze zum Beispiel `So löschen`, um alle Sonntagsfenster zu entfernen. [Weitere Aktionsbeispiele auf Englisch](schedules.md)
 
-**⚠️ Prüfe nach einem Reset den gesamten Batteriezeitplan.** Im Test lieferte das Portal nach über einer Stunde noch ein Zeitfenster zurück. Bereits gelöschte Zeitfenster können wieder erscheinen. Sende die Änderung bei ausstehender Bestätigung nicht erneut. [Diskussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
+**⚠️ Prüfe nach einem Reset den gesamten Batteriezeitplan.** In einem Test mit der Battery vision three hat Home Assistant den leeren Zeitplan erstmals **4 Stunden, 11 Minuten und 44 Sekunden** nach dem Zurücksetzen erkannt. Die Wartezeit kann variieren. Bereits gelöschte Zeitfenster können wieder erscheinen. Sende die Änderung bei ausstehender Bestätigung nicht erneut. [Diskussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
 
-Bei aktiviertem Zeitplansensor prüft die Integration eine ausstehende Änderung bis zu 24 Stunden lang. Unter **Diagnose → Zeitplan** zeigt **Letzte Abweichung (s)** den Zeitpunkt des letzten abweichenden Abrufs seit dem Senden. **Löschung sichtbar nach (s)** erscheint erst beim ersten Abruf einer leeren Woche. Ein Neustart oder Neuladen der Integration beendet die Messung.
+Nach dem Senden eines Batterieplans prüft die Integration die Woche erstmals nach etwa 15 Sekunden. Bei aktiviertem Zeitplansensor folgen bei Bedarf Prüfungen nach einer und fünf Minuten, anschließend im normalen Profilintervall. Über **Portalstand prüfen** kannst du den Plan jederzeit erneut abrufen. Bei Wallboxen und Plugs erfolgt die erste Prüfung sofort.
+
+Solange die Bestätigung aussteht, sperrt die Integration weitere Zeitplanänderungen für dieses Gerät, auch über Automationen. Lesen, Vorschau und andere Geräte bleiben verfügbar. Bei Aktionen mit Antwort bedeutet `pending: true`, dass die Bestätigung noch aussteht. Nur `confirmed: true` bestätigt den erwarteten Benutzerplan. Die Integration sendet Änderungen nie automatisch erneut.
+
+Vergleiche unter **Diagnose → Zeitplan** den ausgelesenen Wochenplan mit **Zuletzt gesendeter Zeitplan**. Dort erscheint nach dem Senden die gesamte eigene Woche, bei einem vollständigen Löschauftrag **Kein Zeitplan**. Eine Vorschau oder ein blockierter Versuch ändert das Attribut nicht. Beim Neuladen der Integration oder einem Neustart geht es verloren.
+
+Bleibt die Bestätigung aus, nutze zuerst **Portalstand prüfen**. Mit **Sperre aufheben** und der anschließenden Bestätigung beendest du die lokale Prüfung für diesen Auftrag. Die Karte liest die Woche erneut und behält abweichende Entwürfe. **Der frühere Auftrag kann im Portal noch wirksam werden.** Die Freigabe sendet oder storniert keinen Auftrag. Ohne Karte kannst du die Aktion `solarwatt_manager.release_schedule_lock` mit der aktuellen `pending_id` aus `get_schedule` verwenden.
+
+**Letzte Abweichung (s)** zeigt den letzten abweichenden Abruf seit dem Senden. **Löschung sichtbar nach (s)** erscheint, sobald der Benutzerplan leer ist. Die Sperre und die Messung enden bei Bestätigung oder beim ersten Abruf nach 24 Stunden. Auch ein Neustart oder Neuladen der Integration beendet beides. Prüfe danach den Portalstand, bevor du erneut speicherst.
 
 ## Notstromreserve einstellen
 

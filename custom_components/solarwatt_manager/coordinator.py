@@ -9,6 +9,7 @@ import logging
 from math import isclose, isfinite
 import time
 from typing import TYPE_CHECKING, Any, Callable
+from uuid import uuid4
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.core import HomeAssistant, callback as ha_callback
@@ -50,15 +51,8 @@ if TYPE_CHECKING:
 
 
 _SCHEDULE_MEASUREMENT_LIMIT = 24 * 60 * 60
-# Elapsed seconds and the minimum time between background reads.
-_SCHEDULE_READ_INTERVALS = (
-    (6 * 60 * 60, 15 * 60),
-    (60 * 60, 5 * 60),
-    (10 * 60, 60),
-    (2 * 60, 30),
-    (30, 10),
-    (0, 5),
-)
+# Absolute offsets from the write. After these, use the normal profile refresh.
+_SCHEDULE_CHECKS = (15, 60, 300)
 
 
 @dataclass
@@ -67,7 +61,8 @@ class ScheduleMeasurement:
     previous_revision: str
     expected: dict[str, Any]
     remaining: dict[str, Any] | None = None
-    read_errors: int = 0
+    timing: dict[str, str | float] = field(default_factory=dict)
+    pending_id: str = field(default_factory=lambda: uuid4().hex)
 
     def observe_removal(self, current: dict[str, Any]) -> bool:
         """Only accept a strict subset of the last readable week during a full clear."""
@@ -81,43 +76,47 @@ class ScheduleMeasurement:
         self.previous_revision = current["revision"]
         return True
 
+    def observe(self, current: dict[str, Any], now: float) -> bool:
+        """Finish only on a matching user week or the end of the observation period."""
+        elapsed = now - self.started
+        seconds = round(elapsed, 2)
+        if current["editable"] and current["days"] == self.expected:
+            clearing = not any(self.expected.values())
+            self.timing["measurement"] = "cleared" if clearing else "updated"
+            self.timing["clear_seconds" if clearing else "update_seconds"] = seconds
+            return True
+        if current.get("overlap_days"):
+            self.timing["measurement"] = "overlap"
+        elif current["revision"] != self.previous_revision:
+            if self.observe_removal(current):
+                self.timing["measurement"] = "partial"
+                self.timing.setdefault("first_partial_seconds", seconds)
+            else:
+                self.timing["measurement"] = "conflict"
+        elif self.timing.get("measurement") == "overlap":
+            self.timing["measurement"] = "clearing" if self.remaining is not None else "updating"
+        self.timing["last_mismatch_seconds"] = seconds
+        if elapsed < _SCHEDULE_MEASUREMENT_LIMIT:
+            return False
+        self.timing["measurement"] = "timeout"
+        return True
+
 
 @dataclass
 class ScheduleDiagnostic:
     profile: str
     registry_id: str
     language: str
-    publish: Callable[[str | None], None]
+    callback: Callable[[str | None], None]
+    last_text: str | None = None
     last_read: float | None = None
     active: bool | None = None
     last_flag: bool | None = None
-    measurement: ScheduleMeasurement | None = None
     timing: dict[str, str | float] = field(default_factory=dict)
 
-    def observe(self, current: dict[str, Any], now: float) -> None:
-        """Measure the first matching portal read, including manual refreshes."""
-        if (measurement := self.measurement) is None:
-            return
-        measurement.read_errors = 0
-        elapsed = now - measurement.started
-        seconds = round(elapsed, 2)
-        clearing = not any(measurement.expected.values())
-        if current["days"] == measurement.expected:
-            self.timing["measurement"] = "cleared" if clearing else "updated"
-            self.timing["clear_seconds" if clearing else "update_seconds"] = seconds
-        else:
-            if current["revision"] != measurement.previous_revision:
-                if not measurement.observe_removal(current):
-                    self.timing["measurement"] = "conflict"
-                    self.measurement = None
-                    return
-                self.timing["measurement"] = "partial"
-                self.timing.setdefault("first_partial_seconds", seconds)
-            self.timing["last_mismatch_seconds"] = seconds
-            if elapsed < _SCHEDULE_MEASUREMENT_LIMIT:
-                return
-            self.timing["measurement"] = "timeout"
-        self.measurement = None
+    def publish(self, text: str | None) -> None:
+        self.last_text = text
+        self.callback(text)
 
 
 @dataclass
@@ -138,6 +137,9 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         self._schedule_locks: dict[str, asyncio.Lock] = {}
         self._schedule_cache: dict[str, dict[str, Any]] = {}
         self._schedule_diagnostics: dict[str, ScheduleDiagnostic] = {}
+        # A card, an automation and the text action share the same device guard,
+        # even when the optional diagnostic sensor is disabled.
+        self._pending_schedules: dict[str, ScheduleMeasurement] = {}
         self._cancel_backup_poll: Callable[[], None] | None = None
         self._backup_readback_task: asyncio.Task[None] | None = None
         self.pending_backup_reserves: dict[str, PendingBackupReserve] = {}
@@ -541,6 +543,9 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
     ) -> Callable[[], None]:
         """Only fetch diagnostics for enabled schedule sensors."""
         diagnostic = ScheduleDiagnostic(profile, registry_id, language, publish)
+        if pending := self._pending_schedules.get(portal_id):
+            diagnostic.timing = pending.timing
+            diagnostic.timing["last_sent_schedule"] = format_schedule_text(pending.expected, language)
         self._schedule_diagnostics[portal_id] = diagnostic
         self._refresh_schedule_diagnostic(
             portal_id, diagnostic, self.client.cached_schedule_flags().get(portal_id)
@@ -562,9 +567,17 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
         changed = exists is not None and exists != diagnostic.last_flag
         if exists is not None:
             diagnostic.last_flag = exists
-        if measurement := diagnostic.measurement:
-            # A flag change can trigger a read sooner, but cannot confirm the week.
-            if not changed or exists != any(measurement.expected.values()):
+        if measurement := self._pending_schedules.get(portal_id):
+            now = time.monotonic()
+            elapsed = now - measurement.started
+            if elapsed < _SCHEDULE_CHECKS[-1]:
+                return
+            # A false flag is insufficient to confirm a reset. Read the actual week.
+            if (
+                elapsed < _SCHEDULE_MEASUREMENT_LIMIT and diagnostic.last_read is not None
+                and not (changed and exists == any(measurement.expected.values()))
+                and now - diagnostic.last_read < self._hems_profile_cache_interval
+            ):
                 return
         elif exists is False and diagnostic.active is not True:
             if diagnostic.active is None:
@@ -593,28 +606,46 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
     async def _async_measure_schedule(
         self, portal_id: str, diagnostic: ScheduleDiagnostic, measurement: ScheduleMeasurement,
     ) -> None:
-        """Continue reading a slow battery without holding the write lock."""
-        while diagnostic.measurement is measurement:
-            elapsed = time.monotonic() - measurement.started
-            remaining = _SCHEDULE_MEASUREMENT_LIMIT - elapsed
-            delay = next(interval for start, interval in _SCHEDULE_READ_INTERVALS if elapsed >= start)
-            if measurement.read_errors >= 3:
-                delay = max(delay, 60 if measurement.read_errors < 6 else 5 * 60)
-            await asyncio.sleep(max(0, min(delay, remaining)))
+        """Check at fixed times without holding the lock between background reads."""
+        offsets = _SCHEDULE_CHECKS[1:] if diagnostic.profile == "battery" else _SCHEDULE_CHECKS
+        for offset in offsets:
+            due = measurement.started + offset
+            await asyncio.sleep(max(0, due - time.monotonic()))
             if (
-                diagnostic.measurement is not measurement
+                self._pending_schedules.get(portal_id) is not measurement
                 or self._schedule_diagnostics.get(portal_id) is not diagnostic
                 or self.entry.runtime_data is not self
             ):
                 return
-            if self._schedule_locks[portal_id].locked():
-                # An in-flight action will also report its read to the measurement.
-                await asyncio.sleep(1)
+            if self._schedule_locks[portal_id].locked() or (
+                diagnostic.last_read is not None and diagnostic.last_read >= due
+            ):
                 continue
             try:
                 await self.async_device_schedule(portal_id, diagnostic.profile, diagnostic.registry_id)
+            except SolarwattAuthError:
+                self.logger.debug("Schedule confirmation paused after authentication failure")
+                return
             except (SolarwattError, ScheduleError) as err:
-                self.logger.debug("Battery schedule measurement read failed (%s)", type(err).__name__)
+                self.logger.debug("Schedule confirmation read failed (%s)", type(err).__name__)
+            if self._pending_schedules.get(portal_id) is not measurement:
+                return
+
+    async def async_release_schedule_lock(self, portal_id: str, pending_id: str) -> None:
+        """End only the observed local check. The portal may still apply the write."""
+        async with self._schedule_locks.setdefault(portal_id, asyncio.Lock()):
+            pending = self._pending_schedules.get(portal_id)
+            if not pending or pending.pending_id != pending_id or self.entry.runtime_data is not self:
+                raise ScheduleError("schedule_pending_changed")
+            del self._pending_schedules[portal_id]
+            if diagnostic := self._schedule_diagnostics.get(portal_id):
+                diagnostic.timing["measurement"] = "released"
+                diagnostic.publish(diagnostic.last_text)
+
+    def _schedule_status(self, portal_id: str) -> dict[str, Any]:
+        if pending := self._pending_schedules.get(portal_id):
+            return {"pending": True, "pending_id": pending.pending_id}
+        return {"pending": False}
 
     async def async_device_schedule(
         self, portal_id: str, profile: str, registry_id: str, *,
@@ -636,27 +667,34 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
                 )
                 current = snapshot(raw, profile, registry_id, portal_id)
             except (SolarwattError, ScheduleError) as err:
+                now = time.monotonic()
+                if measurement := self._pending_schedules.get(portal_id):
+                    elapsed = now - measurement.started
+                    measurement.timing["last_read_error_seconds"] = round(elapsed, 2)
+                    if elapsed >= _SCHEDULE_MEASUREMENT_LIMIT:
+                        self._pending_schedules.pop(portal_id)
+                        measurement.timing["measurement"] = "timeout"
+                    elif isinstance(err, SolarwattAuthError):
+                        measurement.timing["measurement"] = "failed"
                 if diagnostic := self._schedule_diagnostics.get(portal_id):
                     diagnostic.active = None
-                    diagnostic.last_read = time.monotonic()
-                    if measurement := diagnostic.measurement:
-                        measurement.read_errors += 1
-                        elapsed = diagnostic.last_read - measurement.started
-                        diagnostic.timing["last_read_error_seconds"] = round(elapsed, 2)
-                        if isinstance(err, SolarwattAuthError):
-                            diagnostic.measurement = None
-                            diagnostic.timing["measurement"] = "failed"
-                        elif elapsed >= _SCHEDULE_MEASUREMENT_LIMIT:
-                            diagnostic.measurement = None
-                            diagnostic.timing["measurement"] = "timeout"
+                    diagnostic.last_read = now
+                    diagnostic.timing.pop("automatic_schedule", None)
                     diagnostic.publish(None)
                 raise
             self._schedule_cache[portal_id] = raw
+            now = time.monotonic()
+            if measurement := self._pending_schedules.get(portal_id):
+                if measurement.observe(current, now):
+                    self._pending_schedules.pop(portal_id)
             if diagnostic := self._schedule_diagnostics.get(portal_id):
                 text = format_schedule_text(current["days"], diagnostic.language)
-                diagnostic.last_read = time.monotonic()
-                diagnostic.active = bool(text)
-                diagnostic.observe(current, diagnostic.last_read)
+                if automatic := current.get("automatic_days"):
+                    diagnostic.timing["automatic_schedule"] = format_schedule_text(automatic, diagnostic.language)
+                else:
+                    diagnostic.timing.pop("automatic_schedule", None)
+                diagnostic.last_read = now
+                diagnostic.active = bool(text or automatic)
                 diagnostic.publish(text)
             return current
 
@@ -668,8 +706,11 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
                 raw = self._schedule_cache[portal_id]
             else:
                 current = snapshot(raw, profile, registry_id, portal_id)
+            current.update(self._schedule_status(portal_id))
             if changes is None:
                 return current
+            if current["pending"] and not preview:
+                raise ScheduleError("schedule_pending")
             if (schedule_text is None or revision is not None) and revision != current["revision"]:
                 raise ScheduleError("schedule_conflict")
             if not current["editable"]:
@@ -677,6 +718,7 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
             week = merge_week(raw, profile, changes)
             expected = snapshot(week, profile, registry_id, portal_id)
             if preview:
+                current.pop("overlap_days", None)
                 return {**current, "days": expected["days"], "preview": True, "confirmed": False}
             if expected["days"] == current["days"]:
                 return {**current, "confirmed": True}
@@ -689,42 +731,48 @@ class SOLARWATTCoordinator(DataUpdateCoordinator[dict[str, SOLARWATTItem]]):
             )
             self.invalidate_hems_cache()
             diagnostic = self._schedule_diagnostics.get(portal_id)
-            if profile == "battery" and diagnostic:
-                clearing = not any(expected["days"].values())
-                diagnostic.measurement = ScheduleMeasurement(
-                    started, current["revision"], expected["days"], remaining=current["days"] if clearing else None,
-                )
-                diagnostic.timing.pop("first_partial_seconds", None)
-                diagnostic.timing.pop("clear_seconds" if clearing else "update_seconds", None)
-                diagnostic.timing.pop("last_mismatch_seconds", None)
-                diagnostic.timing.pop("last_read_error_seconds", None)
-                diagnostic.timing["measurement"] = "clearing" if clearing else "updating"
+            clearing = not any(expected["days"].values())
+            measurement = ScheduleMeasurement(
+                started, current["revision"], expected["days"], remaining=current["days"] if clearing else None,
+            )
+            self._pending_schedules[portal_id] = measurement
+            if diagnostic and profile == "battery":
+                measurement.timing = diagnostic.timing
+                for key in (
+                    "first_partial_seconds", "clear_seconds" if clearing else "update_seconds",
+                    "last_mismatch_seconds", "last_read_error_seconds",
+                ):
+                    diagnostic.timing.pop(key, None)
+            measurement.timing["measurement"] = "clearing" if clearing else "updating"
             try:
-                for delay in (0, 0.5, 1.5, 3, 5):
-                    if delay:
-                        await asyncio.sleep(delay)
+                if diagnostic:
+                    if profile != "battery":
+                        diagnostic.timing.pop("measurement", None)
+                    diagnostic.timing["last_sent_schedule"] = format_schedule_text(
+                        expected["days"], diagnostic.language,
+                    )
+                    diagnostic.publish(diagnostic.last_text)
+                if profile == "battery":
+                    await asyncio.sleep(max(0, started + _SCHEDULE_CHECKS[0] - time.monotonic()))
+                if self.entry.runtime_data is not self:
+                    raise ScheduleError("schedule_unavailable")
+                try:
                     latest = await read()
-                    if latest["days"] == expected["days"]:
-                        if latest["editable"]:
-                            return {**latest, "confirmed": True}
-                        continue
-                    if diagnostic and diagnostic.measurement:
-                        # observe() accepted an unchanged or partially cleared battery week.
-                        continue
-                    if latest["revision"] != current["revision"] or (
-                        diagnostic and diagnostic.timing.get("measurement") == "conflict"
-                    ):
-                        raise ScheduleError("schedule_conflict")
-                raise ScheduleError("schedule_unconfirmed")
+                except (SolarwattError, ScheduleError) as err:
+                    # The PUT was accepted. A failed GET must not prompt another write.
+                    raise ScheduleError("schedule_unconfirmed") from err
+                latest.update(self._schedule_status(portal_id))
+                confirmed = not latest["pending"] and latest["editable"] and latest["days"] == expected["days"]
+                return {**latest, "confirmed": confirmed}
             finally:
                 if (
-                    diagnostic and diagnostic.measurement
+                    diagnostic and self._pending_schedules.get(portal_id) is measurement
                     and self._schedule_diagnostics.get(portal_id) is diagnostic
                     and self.entry.runtime_data is self
                 ):
                     self.entry.async_create_background_task(
-                        self.hass, self._async_measure_schedule(portal_id, diagnostic, diagnostic.measurement),
-                        "solarwatt_battery_schedule_measurement",
+                        self.hass, self._async_measure_schedule(portal_id, diagnostic, measurement),
+                        "solarwatt_schedule_confirmation",
                     )
 
     async def async_set_hems_device_optimization_mode(

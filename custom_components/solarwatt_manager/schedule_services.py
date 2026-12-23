@@ -36,6 +36,11 @@ _WRITE = _TARGET.extend({
     vol.Required("changes"): vol.All(dict, vol.Length(min=1)),
 })
 
+_RELEASE = _TARGET.extend({
+    vol.Required("pending_id"): vol.All(str, vol.Length(min=1)),
+    vol.Required("confirm"): vol.All(bool, vol.Equal(True)),
+})
+
 _TEXT = _TARGET.extend({
     vol.Required("schedule"): vol.All(str, vol.Length(max=8192)),
     vol.Optional("preview", default=False): cv.boolean,
@@ -120,11 +125,16 @@ def async_register_schedule_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="schedule_unavailable")
         device, write = target
         try:
+            if call.service == "release_schedule_lock":
+                await device.entry.runtime_data.async_release_schedule_lock(device.portal_id, call.data["pending_id"])
+                return None
             result: dict[str, Any] = await device.entry.runtime_data.async_device_schedule(
                 device.portal_id, device.profile, device.registry_id,
                 revision=call.data.get("revision"), changes=call.data.get("changes"),
                 schedule_text=call.data.get("schedule"), preview=call.data.get("preview", False),
             )
+            if not call.return_response and not result.get("preview") and result.get("confirmed") is False:
+                raise ScheduleError("schedule_unconfirmed")
         except ScheduleError as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=str(err),
@@ -132,6 +142,8 @@ def async_register_schedule_services(hass: HomeAssistant) -> None:
             ) from err
         except SolarwattError as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="schedule_failed") from err
+        if not write:
+            result.pop("pending_id", None)
         result["editable"] = write and result["editable"]
         return result if call.return_response else None
 
@@ -142,6 +154,7 @@ def async_register_schedule_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, "get_schedule", schedule, schema=_TARGET, supports_response=SupportsResponse.ONLY,
     )
+    hass.services.async_register(DOMAIN, "release_schedule_lock", schedule, schema=_RELEASE)
     hass.services.async_register(
         DOMAIN, "set_schedule", schedule, schema=_WRITE, supports_response=SupportsResponse.OPTIONAL,
     )

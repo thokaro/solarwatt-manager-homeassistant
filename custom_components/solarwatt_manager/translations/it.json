@@ -4,6 +4,9 @@
     "schedule_invalid": {"message": "Dati del programma non validi o non supportati."},
     "schedule_text_invalid": {"message": "Programma non valido alla riga {line}. Verifica giorni, orari, modalità e sovrapposizioni."},
     "schedule_conflict": {"message": "Il programma è cambiato. Ricaricalo."},
+    "schedule_overlap": {"message": "Alcune fasce orarie della batteria si sovrappongono sul portale. Correggile o rimuovile prima di salvare."},
+    "schedule_pending": {"message": "Una modifica precedente attende conferma. Nessun nuovo invio. Controlla il programma sul portale."},
+    "schedule_pending_changed": {"message": "Il blocco è scaduto o è cambiato. Ricontrolla il programma sul portale."},
     "schedule_unconfirmed": {"message": "Il portale non ha confermato le modifiche. Controlla il programma."},
     "schedule_failed": {"message": "Impossibile sincronizzare il programma con il portale."},
     "invalid_backup_reserve": {"message": "La riserva di backup deve essere 0 oppure compresa tra {min} e 100 percento."},
@@ -670,17 +673,26 @@
       "schedule_text": {
         "name": "Programmazione",
         "state": {
+          "automatic": "Solo fasce orarie automatiche",
           "empty": "Nessuna programmazione",
           "unreadable": "Programmazione del portale non disponibile",
           "long": "Vedi programmazione settimanale"
         },
         "state_attributes": {
+          "last_sent_schedule": {
+            "name": "Ultimo programma inviato"
+          },
+          "automatic_schedule": {
+            "name": "Fasce orarie automatiche"
+          },
           "schedule": {
             "name": "Programmazione settimanale"
           },
           "measurement": {
             "name": "Misurazione",
             "state": {
+              "overlap": "Fasce orarie sovrapposte sul portale",
+              "released": "Verifica interrotta manualmente",
               "updating": "Verifica modifica",
               "partial": "Eliminazione parziale",
               "clearing": "Verifica eliminazione",
@@ -750,6 +762,23 @@
       "description": "Legge il programma settimanale di un dispositivo dal portale SOLARWATT.",
       "fields": {
         "device_id": {"name": "Dispositivo"}
+      }
+    },
+    "release_schedule_lock": {
+      "name": "Sblocca programma",
+      "description": "Termina solo la verifica locale. Il portale potrebbe ancora applicare la modifica precedente. Non viene inviato o annullato nulla.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo"
+        },
+        "pending_id": {
+          "name": "ID della modifica in attesa",
+          "description": "Usa pending_id dell’ultima risposta di get_schedule."
+        },
+        "confirm": {
+          "name": "Rimuovi il blocco locale",
+          "description": "Ho controllato il programma sul portale e desidero rimuovere il blocco."
+        }
       }
     },
     "set_schedule_text": {

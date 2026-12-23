@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.12.2
+
+### 🔋 Confirmation of schedule changes
+
+- Show the last submitted user week separately from the portal reading. Keep minute precision for battery schedules.
+- Show conflicting battery end times for the same start and mode. Require explicit correction before writing and verify the full user week.
+- Add `solarwatt_manager.release_schedule_lock` to end a specific local check after explicit confirmation. The earlier request can still take effect.
+- Check battery schedules after 15 seconds, then at 1 and 5 minutes if necessary. After that, use the normal profile refresh. Block overlapping writes to the same device across dashboard cards and automations.
+- Send `{}` to reset the user week. Show automatic time slots separately in the diagnostic sensor and action responses. Exclude them from writes and confirmation checks.
+- See [action examples and confirmation details](docs/schedules.md). Thanks to @Hellmy and @twonky4 for the feedback in [Discussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25#discussioncomment-20603225).
+
 ## 2026.12.1
 
 ### 📅 Portal schedules

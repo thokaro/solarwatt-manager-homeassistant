@@ -9,6 +9,24 @@ get_schedule:
           filter:
             integration: solarwatt_manager
 
+release_schedule_lock:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: solarwatt_manager
+    pending_id:
+      required: true
+      selector:
+        text:
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
+
 set_schedule:
   fields:
     device_id:

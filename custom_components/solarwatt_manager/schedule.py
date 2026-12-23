@@ -107,7 +107,10 @@ def parse_schedule_text(text: str, profile: str) -> dict[str, list[dict[str, str
     return changes
 
 
-def _slots(slots: Any, profile: str, *, portal: bool) -> tuple[list[dict[str, str]], bool]:
+def _slots(
+    slots: Any, profile: str, *, portal: bool,
+) -> tuple[list[dict[str, str]], bool, bool]:
+    """Validate slots and report editability and overlapping portal entries."""
     if not isinstance(slots, list) or profile not in _MODES:
         raise ScheduleError("schedule_invalid")
     editable = True
@@ -130,10 +133,20 @@ def _slots(slots: Any, profile: str, *, portal: bool) -> tuple[list[dict[str, st
         ):
             raise ScheduleError("schedule_invalid")
         result.append({"start": start, "end": end, "mode": mode})
-    result.sort(key=lambda slot: slot["start"])
-    if any(a["end"] > b["start"] for a, b in zip(result, result[1:])):
-        raise ScheduleError("schedule_invalid")
-    return result, editable
+    result.sort(key=lambda slot: (slot["start"], slot["end"]))
+    overlap = False
+    for a, b in zip(result, result[1:]):
+        if a["end"] <= b["start"]:
+            continue
+        # The battery API can return both the previous and the new end time.
+        # Keep both for inspection and explicit repair, never merge or resend them.
+        if not (
+            portal and profile == "battery" and editable
+            and a["start"] == b["start"] and a["mode"] == b["mode"] and a["end"] != b["end"]
+        ):
+            raise ScheduleError("schedule_invalid")
+        overlap = True
+    return result, editable, overlap
 
 
 def _portal_slots(slots: Any) -> list[dict[str, Any]]:
@@ -146,6 +159,17 @@ def _portal_slots(slots: Any) -> list[dict[str, Any]]:
     return list({json.dumps(slot, sort_keys=True): slot for slot in slots}.values())
 
 
+def _split_slots(entries: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Only explicit false identifies a window owned by the optimization."""
+    user, automatic = [], []
+    for slot in _portal_slots(entries):
+        if isinstance(slot, dict) and slot.get("isUserSchedule") is False:
+            automatic.append(slot)
+        else:
+            user.append(slot)
+    return user, automatic
+
+
 def snapshot(
     raw: dict[str, Any], profile: str, registry_id: str, portal_id: str,
 ) -> dict[str, Any]:
@@ -153,18 +177,27 @@ def snapshot(
     if not isinstance(raw, dict) or raw.keys() - set(DAYS):
         raise ScheduleError("schedule_invalid")
     days = {}
+    automatic = {}
     editable = True
     canonical = {}
+    overlap_days = []
     for day in DAYS:
-        slots = _portal_slots(raw.get(day, []))
-        days[day], safe = _slots(slots, profile, portal=True)
+        slots, managed = _split_slots(raw.get(day, []))
+        automatic[day], _, _ = _slots(managed, profile, portal=True)
+        days[day], safe, overlap = _slots(slots, profile, portal=True)
+        if overlap:
+            overlap_days.append(day)
         editable &= safe
         if slots:
-            canonical[day] = sorted(slots, key=lambda slot: slot["start"])
+            canonical[day] = sorted(slots, key=lambda slot: (slot["start"], slot["end"]))
     revision = sha256(json.dumps(
         [registry_id, portal_id, profile, canonical], sort_keys=True, separators=(",", ":")
     ).encode()).hexdigest()
-    return {"device_id": registry_id, "revision": revision, "editable": editable, "days": days}
+    return {
+        "device_id": registry_id, "revision": revision, "editable": editable, "days": days,
+        **({"overlap_days": overlap_days} if overlap_days else {}),
+        **({"automatic_days": automatic} if any(automatic.values()) else {}),
+    }
 
 
 def merge_week(
@@ -173,14 +206,18 @@ def merge_week(
     """Apply validated edits to a previously checked editable portal week."""
     if not isinstance(changes, dict) or not changes or changes.keys() - set(DAYS):
         raise ScheduleError("schedule_invalid")
-    week = {day: _portal_slots(slots) for day, slots in raw.items() if slots}
+    # PUT replaces the user week. Omitted days are cleared, including the last one.
+    week = {}
+    for day, entries in raw.items():
+        if day in changes:
+            continue
+        user_slots, _ = _split_slots(entries)
+        if len(user_slots) > 1 and len({slot["start"] for slot in user_slots}) != len(user_slots):
+            raise ScheduleError("schedule_overlap")
+        if user_slots:
+            week[day] = user_slots
     for day, slots in changes.items():
-        normalized, _ = _slots(slots, profile, portal=False)
+        normalized, _, _ = _slots(slots, profile, portal=False)
         if normalized:
             week[day] = [{**slot, "isUserSchedule": True} for slot in normalized]
-        elif profile == "battery" and day in week:
-            # An empty object can leave the last battery window active despite HTTP 204.
-            week[day] = []
-        else:
-            week.pop(day, None)
     return week

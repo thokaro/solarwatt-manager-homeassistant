@@ -4,6 +4,9 @@
     "schedule_invalid": {"message": "Invalid or unsupported schedule data."},
     "schedule_text_invalid": {"message": "Invalid schedule on line {line}. Check the days, times, mode and overlaps."},
     "schedule_conflict": {"message": "The schedule has changed. Reload it."},
+    "schedule_overlap": {"message": "Battery slots overlap in the portal. Correct or remove the affected slots before saving."},
+    "schedule_pending": {"message": "A previous change is awaiting confirmation. Nothing was sent again. Check the portal schedule."},
+    "schedule_pending_changed": {"message": "The lock has expired or changed. Check the portal schedule again."},
     "schedule_unconfirmed": {"message": "The portal did not confirm the changes. Check the schedule."},
     "schedule_failed": {"message": "Unable to synchronize the schedule with the portal."},
     "invalid_backup_reserve": {"message": "Backup reserve must be 0 or between {min} and 100 percent."},
@@ -670,17 +673,26 @@
       "schedule_text": {
         "name": "Schedule",
         "state": {
+          "automatic": "Automatic time slots only",
           "empty": "No schedule",
           "unreadable": "Portal schedule unavailable",
           "long": "See weekly schedule"
         },
         "state_attributes": {
+          "last_sent_schedule": {
+            "name": "Last schedule sent"
+          },
+          "automatic_schedule": {
+            "name": "Automatic time slots"
+          },
           "schedule": {
             "name": "Weekly schedule"
           },
           "measurement": {
             "name": "Measurement",
             "state": {
+              "overlap": "Overlapping time slots in the portal",
+              "released": "Check ended manually",
               "updating": "Checking update",
               "partial": "Partially cleared",
               "clearing": "Checking deletion",
@@ -750,6 +762,23 @@
       "description": "Read one device’s weekly schedule from the SOLARWATT portal.",
       "fields": {
         "device_id": {"name": "Device"}
+      }
+    },
+    "release_schedule_lock": {
+      "name": "Release schedule lock",
+      "description": "Ends only the local check. The portal may still apply the earlier change. Nothing is sent or cancelled.",
+      "fields": {
+        "device_id": {
+          "name": "Device"
+        },
+        "pending_id": {
+          "name": "Pending change ID",
+          "description": "Use pending_id from the latest get_schedule response."
+        },
+        "confirm": {
+          "name": "Release local lock",
+          "description": "I have checked the portal schedule and want to release the lock."
+        }
       }
     },
     "set_schedule_text": {

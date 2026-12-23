@@ -589,7 +589,15 @@ type: custom:solarwatt-schedule-card
 
 On the device page, **Diagnostics → Schedule** shows the last week read from the portal. Open **Weekly schedule** to copy every time window. A confirmed empty week shows **No schedule**. During a battery measurement, a failed read shows **Portal schedule unavailable**.
 
-**⚠️ Check the full battery schedule after a reset.** In one test, the portal still returned the last slot after more than an hour. Previously cleared slots may also reappear. Check the portal before sending another change. [Discussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
+From **2026.12.2**, the **Weekly schedule** contains your own time slots. **Automatic time slots** lists those controlled by optimization. Clearing the week removes only your own slots. Use Schedule Card **2026.12.2** or later to see both groups separately.
+
+Battery times accept individual minutes, for example `Wed 03:00-03:05 hold`. **Last schedule sent** shows the last user week submitted through this integration since it was loaded. The sensor state continues to show the portal readback.
+
+If the portal returns two user slots with the same battery mode and start time but different end times, both stay visible. Check the [schedule guide](docs/schedules.md) before correcting the day. A pending change remains unconfirmed while both slots are present.
+
+While a change awaits confirmation, the integration blocks further schedule writes for that device across cards and automations. You can still read the portal or preview edits. See [confirmation timing and action responses](docs/schedules.md#check-a-delayed-battery-update).
+
+**⚠️ Check the full battery schedule after a reset.** In one Battery vision three test, Home Assistant first saw an empty user schedule **4 hours, 11 minutes and 44 seconds** after the reset. This delay can vary. Previously cleared slots may also reappear. Check the portal before sending another change. [Discussion #25](https://github.com/thokaro/solarwatt-manager-homeassistant/discussions/25)
 
 The integration counts identical time slots returned by the portal on the same day only once. Reading the schedule never writes to the portal. Conflicting overlaps still block saving.
 

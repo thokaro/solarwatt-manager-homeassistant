@@ -19,7 +19,7 @@ HOLD = {**ON, "mode": "BATTERY_HOLD_CURRENT_SOC"}
 def test_schedule_actions_select_one_manager_device():
     path = Path(__file__).parents[1] / "custom_components" / "solarwatt_manager" / "services.yaml"
     actions = yaml.safe_load(path.read_text())
-    for name in ("get_schedule", "set_schedule", "set_schedule_text"):
+    for name in ("get_schedule", "set_schedule", "set_schedule_text", "release_schedule_lock"):
         action = actions[name]
         assert "target" not in action
         field = action["fields"]["device_id"]
@@ -59,7 +59,7 @@ def test_portal_on_slots_can_omit_user_flag(profile):
 
 @pytest.mark.parametrize("profile", ["plug", "wallbox"])
 @pytest.mark.parametrize("slot", [
-    {**ON, "metadata": 1}, {**USER, "metadata": 1}, {**USER, "isUserSchedule": False},
+    {**ON, "metadata": 1}, {**USER, "metadata": 1},
     {**ON, "isUserSchedule": None}, {**ON, "isUserSchedule": 1},
 ])
 def test_unowned_or_extended_slots_are_read_only(profile, slot):
@@ -179,17 +179,17 @@ def test_duplicate_battery_slots_are_normalized_per_day_without_changing_raw_dat
     assert plan == schedule.snapshot(original, "battery", "registry", "portal")
     assert plan["editable"]
     assert schedule.merge_week(raw, "battery", {"wednesday": []}) == {
-        "tuesday": [charge, later], "wednesday": [],
+        "tuesday": [charge, later],
     }
     assert schedule.merge_week(raw, "battery", {"tuesday": []}) == {
-        "tuesday": [], "wednesday": [charge],
+        "wednesday": [charge],
     }
     assert len(raw["tuesday"]) == 3
 
 
 @pytest.mark.parametrize("difference", [
-    {"start": "02:30"}, {"end": "03:30"}, {"mode": "BATTERY_CHARGE"},
-    {"isUserSchedule": False}, {"isUserSchedule": 1}, {"metadata": "other"},
+    {"start": "02:30"}, {"mode": "BATTERY_CHARGE"}, {"end": "03:30", "mode": "BATTERY_CHARGE"},
+    {"isUserSchedule": 1}, {"metadata": "other"},
 ])
 def test_overlapping_or_conflicting_portal_slots_still_rejected(difference):
     slot = {**HOLD, "isUserSchedule": True}
@@ -197,32 +197,49 @@ def test_overlapping_or_conflicting_portal_slots_still_rejected(difference):
         schedule.snapshot({"tuesday": [slot, {**slot, **difference}]}, "battery", "registry", "portal")
 
 
-def test_duplicate_portal_windows_preserve_read_only_metadata_and_reject_duplicate_edits():
+def test_duplicate_automatic_windows_are_separate_and_edits_still_reject_duplicates():
     protected = {**HOLD, "isUserSchedule": False, "metadata": {"source": "automatic"}}
     plan = schedule.snapshot({"tuesday": [protected, dict(protected)]}, "battery", "registry", "portal")
-    assert not plan["editable"] and plan["days"]["tuesday"] == [HOLD]
+    assert plan["editable"] and not any(plan["days"].values())
+    assert plan["automatic_days"]["tuesday"] == [HOLD]
     with pytest.raises(schedule.ScheduleError, match="schedule_invalid"):
         schedule.merge_week({}, "battery", {"tuesday": [HOLD, HOLD]})
 
 
-def test_battery_clear_explicitly_empties_only_populated_days_selected_for_removal():
+def test_battery_clear_omits_empty_days_and_sends_empty_object_for_last_day():
     tuesday = [{"start": "03:00", "end": "05:00", "mode": HOLD["mode"], "isUserSchedule": True}]
     raw = {"monday": [], "tuesday": tuesday}
-    assert schedule.merge_week(raw, "battery", {"tuesday": []}) == {"tuesday": []}
-    assert schedule.merge_week(raw, "battery", dict.fromkeys(schedule.DAYS, [])) == {"tuesday": []}
+    assert schedule.merge_week(raw, "battery", {"tuesday": []}) == {}
+    assert schedule.merge_week(raw, "battery", dict.fromkeys(schedule.DAYS, [])) == {}
     assert schedule.merge_week({**raw, "friday": tuesday}, "battery", {"tuesday": []}) == {
-        "tuesday": [], "friday": tuesday,
+        "friday": tuesday,
     }
     assert raw["tuesday"] == tuesday and len(tuesday) == 1
 
 
+@pytest.mark.parametrize("profile", ["plug", "wallbox", "battery"])
+def test_automatic_overlap_is_never_copied_into_user_week_or_revision(profile):
+    slot = HOLD if profile == "battery" else ON
+    user = {**slot, "isUserSchedule": True}
+    auto = {**slot, "isUserSchedule": False}
+    raw = {"monday": [user, auto], "friday": [auto]}
+    current = schedule.snapshot(raw, profile, "a", "b")
+    assert current["editable"]
+    assert current["days"]["monday"] == current["automatic_days"]["monday"] == [slot]
+    assert current["days"]["friday"] == []
+    assert current["revision"] == schedule.snapshot({"monday": [user]}, profile, "a", "b")["revision"]
+    assert schedule.merge_week(raw, profile, {"tuesday": [slot]}) == {"monday": [user], "tuesday": [user]}
+    assert schedule.merge_week(raw, profile, {"monday": []}) == {}
+
+
 @pytest.mark.parametrize(("visible_after", "clearing", "expected_status", "seconds"), [
-    (0, False, "updated", 0.25),
-    (17, True, "cleared", 20.25),
-    (74, False, "updated", 80.25),
-    (800, True, "cleared", 840.25),
-    (3675, False, "updated", 3900.25),
-    (7 * 3600, True, "cleared", 7 * 3600 + 0.25),
+    (0, False, "updated", 15),
+    (13, True, "cleared", 15),
+    (17, True, "cleared", 60),
+    (74, False, "updated", 300),
+    (800, True, "cleared", 3900),
+    (3675, False, "updated", 3900),
+    (7 * 3600, True, "cleared", 7 * 3600 + 300),
     (24 * 3600, False, "updated", 24 * 3600),
     (25 * 3600, True, "timeout", 24 * 3600),
 ])
@@ -258,14 +275,22 @@ def test_battery_sensor_measures_first_visible_week(monkeypatch, visible_after, 
         action = coordinator.async_device_schedule
         await action("portal", "battery", "registry", schedule_text=command, preview=True)
         assert not coordinator.schedule_timing("portal")
-        if visible_after > 10:
-            with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
-                await action("portal", "battery", "registry", schedule_text=command)
-            assert not coordinator._schedule_locks["portal"].locked()
+        result = await action("portal", "battery", "registry", schedule_text=command)
+        assert not coordinator._schedule_locks["portal"].locked()
+        if visible_after > 15:
+            assert not result["confirmed"] and result["pending"]
             assert len(tasks) == 1
-            await tasks[0]
+            await tasks.pop()
+            if visible_after > 300:
+                assert now - start == 300
+                assert client.async_get_hems_device_schedule.await_count == 5  # Preview, preflight and three checks.
+            while coordinator._pending_schedules:
+                assert now - start < 86400
+                await wait(min(coordinator._hems_profile_cache_interval, 86400 - (now - start)))
+                coordinator._refresh_schedule_diagnostic("portal", coordinator._schedule_diagnostics["portal"], False)
+                await tasks.pop()
         else:
-            assert (await action("portal", "battery", "registry", schedule_text=command))["confirmed"]
+            assert result["confirmed"] and not result["pending"]
             assert not tasks
 
     asyncio.run(run())
@@ -277,8 +302,8 @@ def test_battery_sensor_measures_first_visible_week(monkeypatch, visible_after, 
         assert result["clear_seconds" if clearing else "update_seconds"] == seconds
         assert result.get("last_mismatch_seconds", 0) < seconds
     assert now - start == seconds
-    assert client.async_get_hems_device_schedule.await_count <= 220
-    assert coordinator._schedule_diagnostics["portal"].measurement is None
+    assert client.async_get_hems_device_schedule.await_count <= 29
+    assert not coordinator._pending_schedules
     client.async_set_hems_device_schedule.assert_awaited_once()
 
 
@@ -294,7 +319,7 @@ def test_battery_measurement_does_not_confuse_a_failed_read_with_deletion(monkey
     error = coordinator_module.SolarwattError("temporary")
     client.async_get_hems_device_schedule = AsyncMock(side_effect=[
         old, error, coordinator_module.SolarwattAuthError("expired") if outcome == "failed"
-        else other if outcome == "conflict" else {},
+        else other if outcome == "conflict" else {}, other,
     ])
     client.async_set_hems_device_schedule = AsyncMock()
     monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
@@ -302,7 +327,7 @@ def test_battery_measurement_does_not_confuse_a_failed_read_with_deletion(monkey
 
     async def run():
         action = coordinator.async_device_schedule
-        with pytest.raises(coordinator_module.SolarwattError):
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
             await action("portal", "battery", "registry", schedule_text="Mo löschen")
         assert coordinator.schedule_timing("portal")["measurement"] == "clearing"
         if outcome == "removed":
@@ -341,7 +366,7 @@ def test_battery_clear_survives_repeated_read_errors(monkeypatch, recovers):
         if not client.async_set_hems_device_schedule.await_count:
             return {"monday": [{**HOLD, "isUserSchedule": True}]}
         reads.append(now)
-        if recovers and now == 70:
+        if recovers and now == 60:
             return {"monday": None}
         if recovers and now >= 900:
             return {}
@@ -354,22 +379,25 @@ def test_battery_clear_survives_repeated_read_errors(monkeypatch, recovers):
     coordinator.async_track_schedule("portal", "battery", "registry", "de", lambda text: None)
 
     async def run():
-        with pytest.raises(coordinator_module.SolarwattError):
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
             await coordinator.async_device_schedule("portal", "battery", "registry", schedule_text="Mo löschen")
-        await tasks[0]
+        await tasks.pop()
+        await wait((3900 if recovers else 86400) - now)
+        coordinator._refresh_schedule_diagnostic("portal", coordinator._schedule_diagnostics["portal"], False)
+        await tasks.pop()
 
     asyncio.run(run())
     result = coordinator.schedule_timing("portal")
-    assert reads[:7] == [0, 5, 10, 70, 130, 190, 490]
+    assert reads[:3] == [15, 60, 300]
     if recovers:
         assert result["measurement"] == "cleared"
-        assert result["last_read_error_seconds"] == 790
-        assert result["clear_seconds"] == 1090
+        assert result["last_read_error_seconds"] == 300
+        assert result["clear_seconds"] == 3900
     else:
         assert result["measurement"] == "timeout"
         assert result["last_read_error_seconds"] == 24 * 3600
         assert "clear_seconds" not in result
-        assert len(reads) < 160
+        assert len(reads) == 4
     client.async_set_hems_device_schedule.assert_awaited_once()
 
 
@@ -392,12 +420,19 @@ def test_clear_only_accepts_progressively_smaller_battery_weeks(monkeypatch, out
     client.async_set_hems_device_schedule = AsyncMock()
     monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
     coordinator.async_track_schedule("portal", "battery", "registry", "de", lambda text: None)
-    action = coordinator.async_device_schedule("portal", "battery", "registry", schedule_text="Mi-Do löschen")
-    if outcome == "cleared":
-        assert asyncio.run(action)["confirmed"]
-    else:
-        with pytest.raises(coordinator_module.ScheduleError, match="schedule_conflict"):
-            asyncio.run(action)
+    tasks = []
+    entry.async_create_background_task = lambda hass, coro, name: tasks.append(coro)
+
+    async def run():
+        action = coordinator.async_device_schedule
+        response = await action("portal", "battery", "registry", schedule_text="Mi-Do löschen")
+        assert response["pending"] and not response["confirmed"]
+        await tasks.pop()
+        assert coordinator.schedule_timing("portal")["measurement"] == "partial"
+        response = await action("portal", "battery", "registry")
+        assert response["pending"] == (outcome != "cleared")
+
+    asyncio.run(run())
     result = coordinator.schedule_timing("portal")
     assert result["measurement"] == ("cleared" if outcome == "cleared" else "conflict")
     assert ("clear_seconds" in result) == (outcome == "cleared")
@@ -405,7 +440,7 @@ def test_clear_only_accepts_progressively_smaller_battery_weeks(monkeypatch, out
     client.async_set_hems_device_schedule.assert_awaited_once()
 
 
-def test_device_flag_triggers_early_read_but_does_not_confirm_a_pending_deletion():
+def test_device_flag_does_not_trigger_extra_reads_or_confirm_a_pending_deletion(monkeypatch):
     coordinator, entry, client = _coordinator()
     entry.runtime_data = coordinator
     client.cached_schedule_flags = lambda: {"portal": False}
@@ -413,28 +448,20 @@ def test_device_flag_triggers_early_read_but_does_not_confirm_a_pending_deletion
     entry.async_create_background_task = lambda hass, coro, name: tasks.append(coro)
     old = {"monday": [{**HOLD, "isUserSchedule": True}]}
     client.async_get_hems_device_schedule = AsyncMock(side_effect=[old, old, {}])
+    client.async_set_hems_device_schedule = AsyncMock()
     coordinator.async_track_schedule("portal", "battery", "registry", "de", lambda text: None)
     diagnostic = coordinator._schedule_diagnostics["portal"]
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
 
     async def run():
-        current = await coordinator.async_device_schedule("portal", "battery", "registry")
-        diagnostic.last_flag = True
-        diagnostic.measurement = coordinator_module.ScheduleMeasurement(
-            coordinator_module.time.monotonic() - 7200, current["revision"], dict.fromkeys(schedule.DAYS, []),
-        )
-        refresh = coordinator._refresh_schedule_diagnostic
-        refresh("portal", diagnostic, True)
-        refresh("portal", diagnostic, None)
-        assert not tasks
-        refresh("portal", diagnostic, False)
-        assert len(tasks) == 1
+        await coordinator.async_device_schedule("portal", "battery", "registry", schedule_text="Mo löschen")
+        for flag in (True, None, False):
+            coordinator._refresh_schedule_diagnostic("portal", diagnostic, flag)
+        assert len(tasks) == 1 and diagnostic.timing["measurement"] == "clearing"
+        assert not (await coordinator.async_device_schedule("portal", "battery", "registry"))["pending"]
         await tasks.pop()
-        assert diagnostic.measurement is not None
-        assert "clear_seconds" not in diagnostic.timing
-        refresh("portal", diagnostic, False)
-        assert not tasks
-        await coordinator.async_device_schedule("portal", "battery", "registry")
-        assert diagnostic.measurement is None and diagnostic.timing["clear_seconds"] >= 7200
+        assert not coordinator._pending_schedules and "clear_seconds" in diagnostic.timing
+        assert client.async_get_hems_device_schedule.await_count == 3
 
     asyncio.run(run())
 
@@ -447,13 +474,13 @@ def test_unconfirmed_battery_clear_never_repeats_write(monkeypatch):
     })
     client.async_set_hems_device_schedule = AsyncMock()
     monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
-    with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
-        asyncio.run(coordinator.async_device_schedule(
-            "portal", "battery", "registry", schedule_text="Di löschen",
-        ))
+    result = asyncio.run(coordinator.async_device_schedule(
+        "portal", "battery", "registry", schedule_text="Di löschen",
+    ))
+    assert result["pending"] and not result["confirmed"]
     client.async_set_hems_device_schedule.assert_awaited_once()
-    assert client.async_set_hems_device_schedule.await_args.args == ("portal", {"tuesday": []})
-    assert client.async_get_hems_device_schedule.await_count == 6
+    assert client.async_set_hems_device_schedule.await_args.args == ("portal", {})
+    assert client.async_get_hems_device_schedule.await_count == 2
 
 
 def test_api_path_and_empty_put():
@@ -525,7 +552,7 @@ def test_coordinator_serializes_edits_and_rechecks_full_week():
         assert raw == {"monday": [USER], "tuesday": [USER]}
         assert client.async_set_hems_device_schedule.await_count == 1
         assert coordinator._schedule_cache["portal"] == raw
-        raw["monday"] = [{**USER, "isUserSchedule": False}]
+        raw["monday"] = [{**USER, "isUserSchedule": None}]
         snapshot = await action(*target)
         with pytest.raises(coordinator_module.ScheduleError, match="schedule_invalid"):
             await action(*target, revision=snapshot["revision"], changes={"monday": []})
@@ -557,8 +584,8 @@ def test_matching_read_only_plug_is_unconfirmed_instead_of_a_conflict(monkeypatc
     action = coordinator.async_device_schedule
     target = ("portal", "plug", "registry")
     revision = asyncio.run(action(*target))["revision"]
-    with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
-        asyncio.run(action(*target, revision=revision, changes={"monday": [ON]}))
+    response = asyncio.run(action(*target, revision=revision, changes={"monday": [ON]}))
+    assert response["pending"] and not response["confirmed"]
     client.async_set_hems_device_schedule.assert_awaited_once()
 
 
@@ -577,6 +604,7 @@ def test_battery_clear_waits_only_until_confirmed(monkeypatch, visible_after):
             return {}
         return {"tuesday": [{**HOLD, "isUserSchedule": True}]}
 
+    monkeypatch.setattr(coordinator_module, "time", MagicMock(monotonic=lambda: elapsed))
     monkeypatch.setattr(coordinator_module.asyncio, "sleep", wait)
     client.async_get_hems_device_schedule = AsyncMock(side_effect=read)
     client.async_set_hems_device_schedule = AsyncMock()
@@ -584,7 +612,7 @@ def test_battery_clear_waits_only_until_confirmed(monkeypatch, visible_after):
         "portal", "battery", "registry", schedule_text="Di löschen",
     ))
     assert result["confirmed"] and not any(result["days"].values())
-    assert elapsed == visible_after
+    assert elapsed == 15
     client.async_set_hems_device_schedule.assert_awaited_once()
 
 
@@ -597,7 +625,233 @@ def test_no_false_success_or_second_put_after_stale_readback(monkeypatch):
     action = coordinator.async_device_schedule
     target = ("portal", "battery", "registry")
     revision = asyncio.run(action(*target))["revision"]
-    with pytest.raises(coordinator_module.ScheduleError, match="schedule_unconfirmed"):
+    result = asyncio.run(action(*target, revision=revision, changes={"sunday": [HOLD]}))
+    assert result["pending"] and not result["confirmed"]
+    with pytest.raises(coordinator_module.ScheduleError, match="schedule_pending"):
         asyncio.run(action(*target, revision=revision, changes={"sunday": [HOLD]}))
     assert client.async_set_hems_device_schedule.await_count == 1
-    assert client.async_get_hems_device_schedule.await_count == 7
+    assert client.async_get_hems_device_schedule.await_count == 4
+
+
+def test_pending_write_is_shared_across_actions_without_sensor_but_scoped_to_device(monkeypatch):
+    coordinator, entry, client = _coordinator()
+    entry.runtime_data = coordinator
+    monday = {"monday": [{**HOLD, "isUserSchedule": True}]}
+    weeks = {"battery": monday, "plug": {}}
+
+    async def get(device, **kwargs):
+        return weeks[device]
+
+    async def put(device, week, **kwargs):
+        if device == "plug":
+            weeks[device] = week
+
+    client.async_get_hems_device_schedule = AsyncMock(side_effect=get)
+    client.async_set_hems_device_schedule = AsyncMock(side_effect=put)
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
+
+    async def run():
+        action = coordinator.async_device_schedule
+        target = ("battery", "battery", "registry")
+        old = await action(*target)
+        clear = await action(*target, changes={"monday": []}, revision=old["revision"])
+        assert clear["pending"] and not clear["confirmed"]
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_pending"):
+            await action(*target, schedule_text="Di 01:00-03:00 Laden")
+        preview = await action(*target, schedule_text="Di 01:00-03:00 Laden", preview=True)
+        assert preview["pending"] and preview["preview"] and preview["days"]["tuesday"]
+        assert (await action(*target))["pending"]
+        client.async_set_hems_device_schedule.assert_awaited_once()
+        other = await action("plug", "plug", "plug-registry", schedule_text="Di 18:00-21:00")
+        assert other["confirmed"] and not other["pending"]
+        weeks["battery"] = {}
+        assert not (await action(*target))["pending"]
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_conflict"):
+            await action(*target, changes={"tuesday": [HOLD]}, revision=old["revision"])
+        await action(*target, schedule_text="Di 01:00-03:00 Laden")
+        assert client.async_set_hems_device_schedule.await_count == 3
+
+    asyncio.run(run())
+
+
+def test_clearing_last_user_slot_confirms_even_when_optimization_stays_active(monkeypatch):
+    coordinator, entry, client = _coordinator()
+    entry.runtime_data = coordinator
+    client.cached_schedule_flags = lambda: {"portal": False}
+    auto = {**HOLD, "isUserSchedule": False}
+    active = {"monday": [auto, {**HOLD, "isUserSchedule": True}]}
+    client.async_get_hems_device_schedule = AsyncMock(side_effect=[active, {"monday": [auto]}, {}])
+    client.async_set_hems_device_schedule = AsyncMock()
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
+    states = []
+    coordinator.async_track_schedule("portal", "battery", "registry", "de", states.append)
+    action = coordinator.async_device_schedule
+    target = ("portal", "battery", "registry")
+    result = asyncio.run(action(*target, schedule_text="Mo löschen"))
+    assert result["confirmed"] and not result["pending"]
+    assert result["automatic_days"]["monday"] == [HOLD] and not any(result["days"].values())
+    assert states[-1] == ""
+    timing = coordinator.schedule_timing("portal")
+    assert timing["measurement"] == "cleared"
+    assert timing["automatic_schedule"] == "Mo 02:00–03:00 Halten"
+    client.async_set_hems_device_schedule.assert_awaited_once()
+    assert client.async_set_hems_device_schedule.await_args.args == ("portal", {})
+    asyncio.run(action(*target))
+    assert "automatic_schedule" not in coordinator.schedule_timing("portal")
+
+
+@pytest.mark.parametrize(("start", "end"), [("03:00", "03:05"), ("03:01", "03:15")])
+def test_minute_precision_is_preserved_in_reads_previews_and_edits(start, end):
+    slot = {**HOLD, "start": start, "end": end}
+    raw = {"wednesday": [{**slot, "isUserSchedule": True}]}
+    assert schedule.snapshot(raw, "battery", "a", "b")["days"]["wednesday"] == [slot]
+    assert schedule.merge_week(raw, "battery", {"wednesday": []}) == {}
+    assert schedule.parse_schedule_text(f"Mi {start}-{end} Halten", "battery") == {"wednesday": [slot]}
+    assert schedule.merge_week({}, "battery", {"wednesday": [slot]}) == raw
+    assert schedule.merge_week(raw, "battery", {"monday": [HOLD]})["wednesday"] == raw["wednesday"]
+    raw["wednesday"][0]["isUserSchedule"] = False
+    valid = schedule.parse_schedule_text("So 23:45-24:00 Laden", "battery")
+    assert set(schedule.merge_week(raw, "battery", valid)) == {"sunday"}
+    for profile in ("wallbox", "plug"):
+        change = schedule.parse_schedule_text(f"Mi {start}-{end}", profile)
+        assert schedule.merge_week({}, profile, change)["wednesday"][0]["end"] == end
+
+
+def test_manual_release_only_ends_the_observed_check_and_keeps_last_sent(monkeypatch):
+    coordinator, entry, client = _coordinator()
+    entry.runtime_data = coordinator
+    client.cached_schedule_flags = lambda: {"portal": False}
+    tasks = []
+    entry.async_create_background_task = lambda hass, coro, name: tasks.append(coro)
+    client.async_get_hems_device_schedule = AsyncMock(return_value={})
+    client.async_set_hems_device_schedule = AsyncMock()
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
+    states = []
+    coordinator.async_track_schedule("portal", "battery", "registry", "de", states.append)
+    target = ("portal", "battery", "registry")
+    action = coordinator.async_device_schedule
+    release = coordinator.async_release_schedule_lock
+
+    async def run():
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_text_invalid"):
+            await action(*target, schedule_text="Mi 03:00-03:00 Halten")
+        client.async_get_hems_device_schedule.assert_not_awaited()
+        command = "Mi 03:00-03:15 Halten"
+        preview = await action(*target, schedule_text=command, preview=True)
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_invalid"):
+            await action(*target, revision=preview["revision"], changes={"monday": [{**HOLD, "end": "03:65"}]})
+        assert "last_sent_schedule" not in coordinator.schedule_timing("portal")
+        client.async_set_hems_device_schedule.assert_not_awaited()
+        result = await action(*target, schedule_text=command)
+        lock = result["pending_id"]
+        assert (await action(*target))["pending_id"] == lock
+        assert not result["confirmed"] and not any(result["days"].values())
+        assert coordinator.schedule_timing("portal")["last_sent_schedule"] == "Mi 03:00–03:15 Halten"
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_pending"):
+            await action(*target, schedule_text="Mi 05:00-05:15 Halten")
+        reads = client.async_get_hems_device_schedule.await_count
+        await release("portal", lock)
+        await tasks.pop()
+        assert reads == client.async_get_hems_device_schedule.await_count
+        client.async_set_hems_device_schedule.assert_awaited_once()
+        timing = coordinator.schedule_timing("portal")
+        assert timing["measurement"] == "released" and "update_seconds" not in timing
+        assert timing["last_sent_schedule"] == "Mi 03:00–03:15 Halten" and states[-1] == ""
+        assert "pending_id" not in await action(*target)
+        again = await action(*target, schedule_text=command)
+        assert again["pending_id"] != lock
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_pending_changed"):
+            await release("portal", lock)
+        assert (await action(*target))["pending"]
+        await release("portal", again["pending_id"])
+        await tasks.pop()
+
+    asyncio.run(run())
+
+
+def test_new_plug_write_replaces_released_status_and_preview_does_not_change_last_sent(monkeypatch):
+    coordinator, entry, client = _coordinator()
+    entry.runtime_data = coordinator
+    client.cached_schedule_flags = lambda: {"portal": False}
+    tasks = []
+    entry.async_create_background_task = lambda hass, coro, name: tasks.append(coro)
+    client.async_get_hems_device_schedule = AsyncMock(side_effect=[{}, {}, {}, {}, {"monday": [USER]}])
+    client.async_set_hems_device_schedule = AsyncMock()
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
+    coordinator.async_track_schedule("portal", "plug", "registry", "en", lambda text: None)
+    target = ("portal", "plug", "registry")
+    action = coordinator.async_device_schedule
+
+    async def run():
+        result = await action(*target, schedule_text="Wed 03:00-03:05")
+        await coordinator.async_release_schedule_lock("portal", result["pending_id"])
+        await tasks.pop()
+        await action(*target, schedule_text="Mon 02:00-03:00", preview=True)
+        assert coordinator.schedule_timing("portal") == {
+            "measurement": "released", "last_sent_schedule": "Wed 03:00–03:05",
+        }
+        assert (await action(*target, schedule_text="Mon 02:00-03:00"))["confirmed"]
+        assert coordinator.schedule_timing("portal") == {"last_sent_schedule": "Mon 02:00–03:00"}
+
+    asyncio.run(run())
+
+
+def test_same_start_battery_windows_are_visible_but_must_be_resolved_before_writing():
+    short = {**HOLD, "start": "03:00", "end": "03:15", "isUserSchedule": True}
+    long = {**short, "end": "03:45"}
+    raw = {"wednesday": [long, short, dict(short)], "sunday": [short]}
+    plan = schedule.snapshot(raw, "battery", "registry", "portal")
+    assert plan["editable"] and plan["overlap_days"] == ["wednesday"]
+    assert [s["end"] for s in plan["days"]["wednesday"]] == ["03:15", "03:45"]
+    reverse = {**raw, "wednesday": [short, long]}
+    assert plan == schedule.snapshot(reverse, "battery", "registry", "portal")
+    assert len(raw["wednesday"]) == 3
+    with pytest.raises(schedule.ScheduleError, match="schedule_overlap"):
+        schedule.merge_week(raw, "battery", {"sunday": []})
+    with pytest.raises(schedule.ScheduleError, match="schedule_invalid"):
+        schedule.merge_week(raw, "battery", {"wednesday": plan["days"]["wednesday"]})
+    assert schedule.merge_week(raw, "battery", {"wednesday": []}) == {"sunday": [short]}
+    for i, keep in enumerate((short, long)):
+        changes = {"wednesday": [plan["days"]["wednesday"][i]]}
+        assert schedule.merge_week(raw, "battery", changes) == {"wednesday": [keep], "sunday": [short]}
+    for extra in ({"metadata": 1}, {"isUserSchedule": None}, {"mode": "BATTERY_CHARGE"}):
+        with pytest.raises(schedule.ScheduleError, match="schedule_invalid"):
+            schedule.snapshot({"wednesday": [short, {**long, **extra}]}, "battery", "a", "b")
+    for profile in ("plug", "wallbox"):
+        with pytest.raises(schedule.ScheduleError, match="schedule_invalid"):
+            schedule.snapshot({"wednesday": [USER, {**USER, "end": "03:45"}]}, profile, "a", "b")
+
+
+def test_partial_portal_overlap_does_not_confirm_the_longer_battery_draft(monkeypatch):
+    coordinator, entry, client = _coordinator()
+    entry.runtime_data = coordinator
+    client.cached_schedule_flags = lambda: {"portal": False}
+    tasks = []
+    entry.async_create_background_task = lambda hass, coro, name: tasks.append(coro)
+    short = {**HOLD, "start": "03:00", "end": "03:15", "isUserSchedule": True}
+    long = {**short, "end": "03:45"}
+    both = {"wednesday": [short, long]}
+    client.async_get_hems_device_schedule = AsyncMock(side_effect=[
+        {"wednesday": [{**short, "end": "03:05"}]}, both, both, {"wednesday": [long]},
+    ])
+    client.async_set_hems_device_schedule = AsyncMock()
+    monkeypatch.setattr(coordinator_module.asyncio, "sleep", AsyncMock())
+    states = []
+    coordinator.async_track_schedule("portal", "battery", "registry", "de", states.append)
+    target = ("portal", "battery", "registry")
+    action = coordinator.async_device_schedule
+
+    async def run():
+        result = await action(*target, schedule_text="Mi 03:00-03:45 Halten")
+        assert result["pending"] and not result["confirmed"] and result["overlap_days"] == ["wednesday"]
+        assert states[-1] == "Mi 03:00–03:15 Halten\nMi 03:00–03:45 Halten"
+        assert coordinator.schedule_timing("portal")["measurement"] == "overlap"
+        with pytest.raises(coordinator_module.ScheduleError, match="schedule_pending"):
+            await action(*target, schedule_text="Mi löschen")
+        latest = await action(*target)
+        assert not latest["pending"] and "overlap_days" not in latest
+        assert coordinator.schedule_timing("portal")["measurement"] == "updated"
+        await tasks.pop()
+        client.async_set_hems_device_schedule.assert_awaited_once()
+
+    asyncio.run(run())
